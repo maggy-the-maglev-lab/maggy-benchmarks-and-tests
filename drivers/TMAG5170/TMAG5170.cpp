@@ -338,26 +338,26 @@ bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin) {
 
 template <typename Revision>
 bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx, double *by, double *bz) {
-  uint16_t rawX, rawY, rawZ;
+  uint16_t raw_x, raw_y, raw_z;
 
   // In active trigger mode, the last read triggers the next conversion,
   // which then runs during the remainder of the sample period
-  const bool spiTriggered = sensor->operating_mode == TMAG5170_Operating_Mode::ACTIVE_TRIGGER &&
-                            sensor->trigger_mode == TMAG5170_Trigger_Mode::SPI;
-  const uint8_t lastCmd = spiTriggered ? TMAG5170_CMD_TRIGGER_CONVERSION : TMAG5170_CMD_NONE;
+  const bool triggered_by_spi = sensor->operating_mode == TMAG5170_Operating_Mode::ACTIVE_TRIGGER &&
+                                sensor->trigger_mode == TMAG5170_Trigger_Mode::SPI;
+  const uint8_t final_cmd = triggered_by_spi ? TMAG5170_CMD_TRIGGER_CONVERSION : TMAG5170_CMD_NONE;
 
   // Read conversion results
-  if (!TMAG5170_ReadRegister(sensor->cs_pin, X_CH_RESULT::ADDRESS, &rawX, TMAG5170_CMD_NONE) ||
-      !TMAG5170_ReadRegister(sensor->cs_pin, Y_CH_RESULT::ADDRESS, &rawY, TMAG5170_CMD_NONE) ||
-      !TMAG5170_ReadRegister(sensor->cs_pin, Z_CH_RESULT::ADDRESS, &rawZ, lastCmd)) {
+  if (!TMAG5170_ReadRegister(sensor->cs_pin, X_CH_RESULT::ADDRESS, &raw_x, TMAG5170_CMD_NONE) ||
+      !TMAG5170_ReadRegister(sensor->cs_pin, Y_CH_RESULT::ADDRESS, &raw_y, TMAG5170_CMD_NONE) ||
+      !TMAG5170_ReadRegister(sensor->cs_pin, Z_CH_RESULT::ADDRESS, &raw_z, final_cmd)) {
     return false;
   }
 
   // Convert to [mT] units.
   // Results are 16-bit two's complement over the full range: B = code * range / 2^15
-  *bx = ((double)(int16_t)rawX) * TMAG5170_FullScale_mT(sensor->x_range) / 32768.0;
-  *by = ((double)(int16_t)rawY) * TMAG5170_FullScale_mT(sensor->y_range) / 32768.0;
-  *bz = ((double)(int16_t)rawZ) * TMAG5170_FullScale_mT(sensor->z_range) / 32768.0;
+  *bx = ((double)(int16_t)raw_x) * TMAG5170_FullScale_mT(sensor->x_range) / 32768.0;
+  *by = ((double)(int16_t)raw_y) * TMAG5170_FullScale_mT(sensor->y_range) / 32768.0;
+  *bz = ((double)(int16_t)raw_z) * TMAG5170_FullScale_mT(sensor->z_range) / 32768.0;
 
   return true;
 }
