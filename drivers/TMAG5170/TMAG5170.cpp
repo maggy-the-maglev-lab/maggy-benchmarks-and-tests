@@ -224,10 +224,10 @@ constexpr bitfield MAGNITUDE_RESULT = {15, 0};
 
 
 /*  Private functions prototypes ----------------------------------------*/
-static bool    TMAG5170_Transfer(uint8_t csPin, uint8_t tx[4], uint8_t rx[4]);
-static void    TMAG5170_WriteRegister(uint8_t csPin, uint8_t reg, uint16_t data);
-static bool    TMAG5170_WriteVerifyRegister(uint8_t csPin, uint8_t reg, uint16_t data);
-static bool    TMAG5170_ReadRegister(uint8_t csPin, uint8_t reg, uint16_t *data, uint8_t cmd);
+static bool    TMAG5170_Transfer(uint8_t cs_pin, uint8_t tx[4], uint8_t rx[4]);
+static void    TMAG5170_WriteRegister(uint8_t cs_pin, uint8_t reg, uint16_t data);
+static bool    TMAG5170_WriteVerifyRegister(uint8_t cs_pin, uint8_t reg, uint16_t data);
+static bool    TMAG5170_ReadRegister(uint8_t cs_pin, uint8_t reg, uint16_t *data, uint8_t cmd);
 static uint8_t TMAG5170_CRC4(const uint8_t frame[4]);
 
 static constexpr uint16_t TMAG5170_FieldMask(bitfield field) {
@@ -426,12 +426,12 @@ static void TMAG5170_WriteRegister(uint8_t cs_pin, uint8_t reg, uint16_t data) {
 }
 
 
-static bool TMAG5170_WriteVerifyRegister(uint8_t csPin, uint8_t reg, uint16_t data) {
+static bool TMAG5170_WriteVerifyRegister(uint8_t cs_pin, uint8_t reg, uint16_t data) {
   uint16_t readback;
 
-  TMAG5170_WriteRegister(csPin, reg, data);
+  TMAG5170_WriteRegister(cs_pin, reg, data);
 
-  return TMAG5170_ReadRegister(csPin, reg, &readback, TMAG5170_CMD_NONE) && readback == data;
+  return TMAG5170_ReadRegister(cs_pin, reg, &readback, TMAG5170_CMD_NONE) && readback == data;
 }
 
 
