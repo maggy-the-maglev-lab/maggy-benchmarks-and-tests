@@ -267,6 +267,10 @@ static constexpr double TMAG5170_FullScale_mT(TMAG5170A2::Range range) {
   }
 }
 
+static constexpr bool TMAG5170_conversion_triggered_by_SPI(TMAG5170_Operating_Mode operating_mode, TMAG5170_Trigger_Mode trigger_mode) {
+  return operating_mode == TMAG5170_Operating_Mode::ACTIVE_TRIGGER && trigger_mode == TMAG5170_Trigger_Mode::SPI;
+}
+
 #endif
 
 
@@ -333,6 +337,15 @@ bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin) {
                                  TMAG5170_FieldSet(DEVICE_CONFIG::T_RATE, sensor->temperature_conversion_rate);
   TMAG5170_WriteRegister(cs_pin, DEVICE_CONFIG::ADDRESS, device_config);
 
+  // In SPI trigger mode, each readout triggers the next conversion.
+  // Without an initial trigger, the first sensor read would come back without sensible values.
+  if (TMAG5170_conversion_triggered_by_SPI(sensor->operating_mode, sensor->trigger_mode)) {
+    if (!TMAG5170_ReadRegister(cs_pin, SYS_STATUS::ADDRESS, &reg, TMAG5170_CMD_TRIGGER_CONVERSION)) {
+      return false;
+    }
+    delay(5);
+  }
+
   return true;
 }
 
@@ -342,9 +355,7 @@ bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx
 
   // In active trigger mode, the last read triggers the next conversion,
   // which then runs during the remainder of the sample period
-  const bool triggered_by_spi = sensor->operating_mode == TMAG5170_Operating_Mode::ACTIVE_TRIGGER &&
-                                sensor->trigger_mode == TMAG5170_Trigger_Mode::SPI;
-  const uint8_t final_cmd = triggered_by_spi ? TMAG5170_CMD_TRIGGER_CONVERSION : TMAG5170_CMD_NONE;
+  const uint8_t final_cmd = TMAG5170_conversion_triggered_by_SPI(sensor->operating_mode, sensor->trigger_mode) ? TMAG5170_CMD_TRIGGER_CONVERSION : TMAG5170_CMD_NONE;
 
   // Read conversion results
   if (!TMAG5170_ReadRegister(sensor->cs_pin, X_CH_RESULT::ADDRESS, &raw_x, TMAG5170_CMD_NONE) ||
