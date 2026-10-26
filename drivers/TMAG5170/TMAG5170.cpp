@@ -234,8 +234,7 @@ static constexpr uint16_t TMAG5170_FieldMask(bitfield field) {
   return (uint16_t)(((1UL << (field.msb - field.lsb + 1)) - 1UL) << field.lsb);
 }
 
-template <typename T>
-static constexpr uint16_t TMAG5170_FieldSet(bitfield field, T value) {
+template <typename T> static constexpr uint16_t TMAG5170_FieldSet(bitfield field, T value) {
   return (uint16_t)(((uint16_t)value << field.lsb) & TMAG5170_FieldMask(field));
 }
 
@@ -267,7 +266,8 @@ static constexpr double TMAG5170_FullScale_mT(TMAG5170A2::Range range) {
   }
 }
 
-static constexpr bool TMAG5170_conversion_triggered_by_SPI(TMAG5170_Operating_Mode operating_mode, TMAG5170_Trigger_Mode trigger_mode) {
+static constexpr bool
+TMAG5170_conversion_triggered_by_SPI(TMAG5170_Operating_Mode operating_mode, TMAG5170_Trigger_Mode trigger_mode) {
   return operating_mode == TMAG5170_Operating_Mode::ACTIVE_TRIGGER && trigger_mode == TMAG5170_Trigger_Mode::SPI;
 }
 
@@ -281,8 +281,7 @@ static constexpr bool TMAG5170_conversion_triggered_by_SPI(TMAG5170_Operating_Mo
 
 Note that any fields not explicitly set will default to 0
 */
-template <typename Revision>
-bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin) {
+template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin) {
   uint16_t reg;
 
   // Initialize chip-select line and SPI port
@@ -296,7 +295,11 @@ bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin) {
 
   // Return to configuration mode (in case of a warm restart).
   // Waking up from deep-sleep can take up to 500us.
-  TMAG5170_WriteRegister(cs_pin, DEVICE_CONFIG::ADDRESS, TMAG5170_FieldSet(DEVICE_CONFIG::OPERATING_MODE, TMAG5170_Operating_Mode::CONFIGURATION));
+  TMAG5170_WriteRegister(
+    cs_pin,
+    DEVICE_CONFIG::ADDRESS,
+    TMAG5170_FieldSet(DEVICE_CONFIG::OPERATING_MODE, TMAG5170_Operating_Mode::CONFIGURATION)
+  );
   delayMicroseconds(500);
 
   // Check that the fitted device matches the configured version (A1 or A2)
@@ -355,7 +358,9 @@ bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx
 
   // In active trigger mode, the last read triggers the next conversion,
   // which then runs during the remainder of the sample period
-  const uint8_t final_cmd = TMAG5170_conversion_triggered_by_SPI(sensor->operating_mode, sensor->trigger_mode) ? TMAG5170_CMD_TRIGGER_CONVERSION : TMAG5170_CMD_NONE;
+  const uint8_t final_cmd = TMAG5170_conversion_triggered_by_SPI(sensor->operating_mode, sensor->trigger_mode)
+                              ? TMAG5170_CMD_TRIGGER_CONVERSION
+                              : TMAG5170_CMD_NONE;
 
   // Read conversion results
   if (!TMAG5170_ReadRegister(sensor->cs_pin, X_CH_RESULT::ADDRESS, &raw_x, TMAG5170_CMD_NONE) ||
@@ -426,8 +431,7 @@ static bool TMAG5170_WriteVerifyRegister(uint8_t csPin, uint8_t reg, uint16_t da
 
   TMAG5170_WriteRegister(csPin, reg, data);
 
-  return TMAG5170_ReadRegister(csPin, reg, &readback, TMAG5170_CMD_NONE) &&
-         readback == data;
+  return TMAG5170_ReadRegister(csPin, reg, &readback, TMAG5170_CMD_NONE) && readback == data;
 }
 
 
@@ -449,8 +453,10 @@ static bool TMAG5170_ReadRegister(uint8_t cs_pin, uint8_t reg, uint16_t *data, u
  *  Check value: the frame 0x0F000400 has CRC 0x7.
  */
 static uint8_t TMAG5170_CRC4(const uint8_t frame[4]) {
-  uint32_t word = ((uint32_t)frame[0] << 24) | ((uint32_t)frame[1] << 16) |
-                  ((uint32_t)frame[2] << 8) | ((uint32_t)(frame[3] & 0xF0));
+  uint32_t word = ((uint32_t)frame[0] << 24) | //
+                  ((uint32_t)frame[1] << 16) | //
+                  ((uint32_t)frame[2] << 8) |  //
+                  ((uint32_t)(frame[3] & 0xF0));
   uint8_t crc = TMAG5170_CRC_SEED;
 
   for (int8_t i = 31; i >= 0; --i) {

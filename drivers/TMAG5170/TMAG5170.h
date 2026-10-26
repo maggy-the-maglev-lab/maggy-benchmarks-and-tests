@@ -715,8 +715,7 @@ struct TMAG5170A2 {
 
 
 /*  Per-sensor state (one instance per chip-select line)  */
-template <typename Revision>
-struct TMAG5170_Sensor {
+template <typename Revision> struct TMAG5170_Sensor {
   using Range = typename Revision::Range;
 
   uint8_t                              cs_pin;
@@ -736,8 +735,7 @@ struct TMAG5170_Sensor {
 
 
 /*  Functions prototypes ------------------------------------------------*/
-template <typename Revision>
-bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin);
+template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin);
 template <typename Revision>
 bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx, double *by, double *bz);
 
