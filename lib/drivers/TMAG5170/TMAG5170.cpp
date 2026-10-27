@@ -10,9 +10,8 @@
 #ifndef MATLAB_MEX_FILE
 
 /*  Includes ------------------------------------------------------------*/
-#include <Arduino.h>
-#include <SPI.h>
 #include "TMAG5170.h"
+#include "TMAG5170_Hal.h"
 #include "TMAG5170_Registers.h"
 
 
@@ -42,12 +41,10 @@ template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> 
 
   // Initialize chip-select line and SPI port
   sensor->cs_pin = cs_pin;
-  pinMode(cs_pin, OUTPUT);
-  digitalWrite(cs_pin, HIGH);
-  TMAG5170_SPI_PORT.begin();
+  TMAG5170_Hal_InitSpi(cs_pin);
 
   // Allow sensor power-up
-  delay(1);
+  TMAG5170_Hal_DelayMs(1);
 
   // Return to configuration mode (in case of a warm restart).
   // Waking up from deep-sleep can take up to 500us.
@@ -56,7 +53,7 @@ template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> 
     DEVICE_CONFIG::ADDRESS,
     TMAG5170_FieldSet(DEVICE_CONFIG::OPERATING_MODE, TMAG5170_Operating_Mode::CONFIGURATION)
   );
-  delayMicroseconds(500);
+  TMAG5170_Hal_DelayUs(500);
 
   // Check that the fitted device matches the configured version (A1 or A2)
   // (also checks that the sensor responds)
@@ -102,7 +99,7 @@ template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> 
     if (!TMAG5170_ReadRegister(cs_pin, SYS_STATUS::ADDRESS, &reg, TMAG5170_CMD_TRIGGER_CONVERSION)) {
       return false;
     }
-    delay(5);
+    TMAG5170_Hal_DelayMs(5);
   }
 
   return true;
@@ -141,9 +138,9 @@ template bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<TMAG5170A2> *sensor,
 
 /*  Start a conversion on all sensors sharing the ALERT line  */
 void TMAG5170_TriggerAlert(uint8_t alert_pin) {
-  digitalWrite(alert_pin, LOW);
-  delayMicroseconds(TMAG5170_ALERT_PULSE_US);
-  digitalWrite(alert_pin, HIGH);
+  TMAG5170_Hal_WritePin(alert_pin, false);
+  TMAG5170_Hal_DelayUs(TMAG5170_ALERT_PULSE_US);
+  TMAG5170_Hal_WritePin(alert_pin, true);
 }
 
 
@@ -158,13 +155,7 @@ void TMAG5170_TriggerAlert(uint8_t alert_pin) {
 static bool TMAG5170_Transfer(uint8_t cs_pin, uint8_t tx[4], uint8_t rx[4]) {
   tx[3] = (tx[3] & 0xF0) | TMAG5170_CRC4(tx);
 
-  TMAG5170_SPI_PORT.beginTransaction(SPISettings(TMAG5170_SPI_CLOCK_HZ, MSBFIRST, SPI_MODE0));
-  digitalWrite(cs_pin, LOW);
-  for (uint8_t i = 0; i < 4; ++i) {
-    rx[i] = TMAG5170_SPI_PORT.transfer(tx[i]);
-  }
-  digitalWrite(cs_pin, HIGH);
-  TMAG5170_SPI_PORT.endTransaction();
+  TMAG5170_Hal_Transfer(cs_pin, tx, rx);
 
   return (rx[3] & 0x0F) == TMAG5170_CRC4(rx);
 }
