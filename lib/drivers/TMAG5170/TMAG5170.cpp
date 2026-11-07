@@ -158,11 +158,16 @@ template Status get_magfield_mT(const Sensor<TMAG5170A1> *sensor, Reading *readi
 template Status get_magfield_mT(const Sensor<TMAG5170A2> *sensor, Reading *reading);
 
 
-/*  Start a conversion on all sensors sharing the ALERT line  */
+/*  The sensors' ALERT outputs are open-drain on one line with a pull-up, so the line is only ever pulled
+ *  low or released. Driving it high would fight a sensor that is pulling it low.
+ */
+void init_alert(uint8_t alert_pin) { TMAG5170_HAL::init_open_drain(alert_pin); }
+
+
 void trigger_alert(uint8_t alert_pin) {
-  TMAG5170_HAL::write_pin(alert_pin, false);
+  TMAG5170_HAL::write_pin(alert_pin, false); // pull low
   TMAG5170_HAL::delay_us(ALERT_PULSE_US);
-  TMAG5170_HAL::write_pin(alert_pin, true);
+  TMAG5170_HAL::write_pin(alert_pin, true);  // release
 }
 
 

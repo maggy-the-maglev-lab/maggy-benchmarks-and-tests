@@ -694,7 +694,11 @@ value should be constant during 360 degree measurements
 constexpr uint32_t SPI_CLOCK_HZ = 10000000;
 
 /*  Width of the (active-low) ALERT trigger pulse [us]  */
-constexpr uint32_t ALERT_PULSE_US = 2;
+constexpr uint32_t ALERT_PULSE_US = 1;
+static_assert(
+  ALERT_PULSE_US >= 1 && ALERT_PULSE_US <= 25,
+  "ALERT_PULSE_US must be within tw_trigger, 1 to 25 us (see datasheet section 6.3)"
+);
 
 
 /*  Types ---------------------------------------------------------------*/
@@ -783,6 +787,10 @@ template <typename Revision> Status init_sensor(Sensor<Revision> *sensor, uint8_
 // Read the X, Y and Z results [mT]. `reading` is only written when the returned status is OK.
 template <typename Revision> Status get_magfield_mT(const Sensor<Revision> *sensor, Reading *reading);
 
+// Configure the ALERT line shared by the sensors as an open-drain output, released
+void init_alert(uint8_t alert_pin);
+
+// Start a conversion on every sensor on the ALERT line that is in TRIGGER_MODE = ALERT
 void trigger_alert(uint8_t alert_pin);
 
 // Direct register control

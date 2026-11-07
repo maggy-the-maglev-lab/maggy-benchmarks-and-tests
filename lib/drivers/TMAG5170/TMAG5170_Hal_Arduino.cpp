@@ -34,6 +34,13 @@ void transfer(uint8_t cs_pin, const uint8_t tx[4], uint8_t rx[4]) {
 }
 
 
+// Until the pin is an output, digitalWrite() only selects its pull resistor, so the mode is set first
+void init_open_drain(uint8_t pin) {
+  pinMode(pin, OUTPUT_OPENDRAIN);
+  digitalWrite(pin, HIGH);
+}
+
+
 void write_pin(uint8_t pin, bool high) { digitalWrite(pin, high ? HIGH : LOW); }
 
 

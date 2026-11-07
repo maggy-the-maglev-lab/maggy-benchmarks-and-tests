@@ -15,7 +15,10 @@ void init_spi(uint8_t cs_pin);
 // Transfer one 32-bit frame (MSB first, SPI mode 0) with the chip-select line asserted
 void transfer(uint8_t cs_pin, const uint8_t tx[4], uint8_t rx[4]);
 
-// Set a digital output pin high or low
+// Configure an open-drain output pin, released (high impedance)
+void init_open_drain(uint8_t pin);
+
+// Set a digital output pin high or low. On an open-drain pin, high releases the line.
 void write_pin(uint8_t pin, bool high);
 
 // Blocking delays
