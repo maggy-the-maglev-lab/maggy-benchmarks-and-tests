@@ -249,7 +249,7 @@ static void test_alert_pulled_up(void) {
     (void)TMAG5170::init_sensor(&driver, sensor.cs_pin); // failures are reported by test_init
     const uint16_t alert_config = set_field(TMAG5170::SYSTEM_CONFIG::TRIGGER_MODE, TMAG5170::TriggerMode::ALERT);
     const Status   status =
-      TMAG5170::write_verify_register(driver.cs_pin, TMAG5170::SENSOR_CONFIG::ADDRESS, alert_config);
+      TMAG5170::write_verify_register(driver.cs_pin, TMAG5170::SYSTEM_CONFIG::ADDRESS, alert_config);
     TEST_ASSERT_EQUAL(Status::OK, status);
   }
 
