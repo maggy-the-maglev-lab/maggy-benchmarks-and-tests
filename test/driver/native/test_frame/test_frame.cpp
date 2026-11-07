@@ -1,0 +1,56 @@
+/*
+ * Unit tests for TMAG5170_CheckRxFrame.
+ */
+
+/* Includes ------------------------------------------------------------*/
+#include <unity.h>
+#include "TMAG5170_Registers.h"
+
+
+/* Tests ---------------------------------------------------------------*/
+
+static void test_CheckRxFrame_valid_crc(void) {
+  const uint8_t frame[4] = {0x0F, 0x00, 0x04, 0x07};
+  TEST_ASSERT_EQUAL(TMAG5170_Status::OK, TMAG5170_CheckRxFrame(frame));
+}
+
+static void test_CheckRxFrame_invalid_crc(void) {
+  const uint8_t frame[4] = {0x0F, 0x00, 0x04, 0x06};
+  TEST_ASSERT_EQUAL(TMAG5170_Status::CRC_ERROR, TMAG5170_CheckRxFrame(frame));
+}
+
+static void test_CheckRxFrame_all_low_is_no_response(void) {
+  const uint8_t frame[4] = {0x00, 0x00, 0x00, 0x00};
+  TEST_ASSERT_EQUAL(TMAG5170_Status::NO_RESPONSE, TMAG5170_CheckRxFrame(frame));
+}
+
+static void test_CheckRxFrame_all_high_is_no_response(void) {
+  const uint8_t frame[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+  TEST_ASSERT_EQUAL(TMAG5170_Status::NO_RESPONSE, TMAG5170_CheckRxFrame(frame));
+}
+
+// NO_RESPONSE must never hide a valid frame: neither idle frame may carry a valid CRC
+static void test_CheckRxFrame_idle_frames_have_invalid_crc(void) {
+  const uint8_t all_low[4]  = {0x00, 0x00, 0x00, 0x00};
+  const uint8_t all_high[4] = {0xFF, 0xFF, 0xFF, 0xFF};
+  TEST_ASSERT_NOT_EQUAL(0x0, TMAG5170_CRC4(all_low));
+  TEST_ASSERT_NOT_EQUAL(0xF, TMAG5170_CRC4(all_high));
+}
+
+
+/* Runner --------------------------------------------------------------*/
+
+void setUp(void) {}
+void tearDown(void) {}
+
+int main(void) {
+  UNITY_BEGIN();
+
+  RUN_TEST(test_CheckRxFrame_valid_crc);
+  RUN_TEST(test_CheckRxFrame_invalid_crc);
+  RUN_TEST(test_CheckRxFrame_all_low_is_no_response);
+  RUN_TEST(test_CheckRxFrame_all_high_is_no_response);
+  RUN_TEST(test_CheckRxFrame_idle_frames_have_invalid_crc);
+
+  return UNITY_END();
+}

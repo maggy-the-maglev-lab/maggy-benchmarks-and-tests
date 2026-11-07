@@ -1,8 +1,7 @@
 /*
  * TMAG5170 register map, frame layout, CRC and conversions.
  *
- * Header-only and Arduino-independent, so it can be used on the host
- * (e.g. by the MATLAB toolbox).
+ * * Author: Theodor Johansson (tajohans@ntnu.no)
  *
  * Ported from the Zephyr RTOS TMAG5170 driver:
  *   https://github.com/zephyrproject-rtos/zephyr/tree/main/drivers/sensor/ti/tmag5170
@@ -283,6 +282,21 @@ static inline uint8_t TMAG5170_CRC4(const uint8_t frame[4]) {
   }
 
   return crc;
+}
+
+
+/*  Check a received frame. A frame of all 0x00 or all 0xFF means MISO was not driven: no sensor
+ *  answered. Neither has a valid CRC (0x9 and 0xE), so no valid frame is reported as NO_RESPONSE.
+ */
+static inline TMAG5170_Status TMAG5170_CheckRxFrame(const uint8_t frame[4]) {
+  const bool all_low  = (frame[0] | frame[1] | frame[2] | frame[3]) == 0x00;
+  const bool all_high = (frame[0] & frame[1] & frame[2] & frame[3]) == 0xFF;
+
+  if (all_low || all_high) {
+    return TMAG5170_Status::NO_RESPONSE;
+  }
+
+  return (frame[3] & 0x0F) == TMAG5170_CRC4(frame) ? TMAG5170_Status::OK : TMAG5170_Status::CRC_ERROR;
 }
 
 #endif // TMAG5170_REGISTERS_H

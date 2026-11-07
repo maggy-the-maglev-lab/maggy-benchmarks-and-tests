@@ -734,12 +734,48 @@ template <typename Revision> struct TMAG5170_Sensor {
 };
 
 
-/*  Functions prototypes ------------------------------------------------*/
-template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin);
-template <typename Revision>
-bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx, double *by, double *bz);
+/*  Status --------------------------------------------------------------*/
 
-// void TMAG5170_InitAlertTrigger(uint8_t alertPin);
+// Result of a driver call
+enum class TMAG5170_Status : uint8_t {
+  OK                    = 0x0,
+  NO_RESPONSE           = 0x1, // RX frame all 0x00 or all 0xFF
+  CRC_ERROR             = 0x2, // RX frame CRC does not match its contents
+  WRONG_REVISION        = 0x3, // TEST_CONFIG.VER is not the revision the sensor was initialised as
+  VERIFICATION_MISMATCH = 0x4, // Register read does not match register write
+};
+
+static inline const char *TMAG5170_StatusName(TMAG5170_Status status) {
+  switch (status) {
+  case TMAG5170_Status::OK:
+    return "OK";
+  case TMAG5170_Status::NO_RESPONSE:
+    return "NO_RESPONSE";
+  case TMAG5170_Status::CRC_ERROR:
+    return "CRC_ERROR";
+  case TMAG5170_Status::WRONG_REVISION:
+    return "WRONG_REVISION";
+  case TMAG5170_Status::VERIFICATION_MISMATCH:
+    return "VERIFICATION_MISMATCH";
+  }
+  return "UNKNOWN";
+}
+
+
+/*  Functions prototypes ------------------------------------------------*/
+
+// Configure a sensor and start it in sensor->operating_mode
+template <typename Revision> TMAG5170_Status TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin);
+
+// Read the X, Y and Z results [mT]. The outputs are only written when the returned status is OK.
+template <typename Revision>
+TMAG5170_Status TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx, double *by, double *bz);
+
 void TMAG5170_TriggerAlert(uint8_t alert_pin);
+
+// Direct register control
+void            TMAG5170_WriteRegister(uint8_t cs_pin, uint8_t reg, uint16_t data);
+TMAG5170_Status TMAG5170_WriteVerifyRegister(uint8_t cs_pin, uint8_t reg, uint16_t data);
+TMAG5170_Status TMAG5170_ReadRegister(uint8_t cs_pin, uint8_t reg, uint16_t *data, uint8_t cmd);
 
 #endif // TMAG5170_H
