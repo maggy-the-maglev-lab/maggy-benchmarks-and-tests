@@ -20,6 +20,8 @@ namespace BOARD = BOARD_V4_4_0_RC_1;
 
 /* Settings ------------------------------------------------------------*/
 
+using TMAG5170::Sensor;
+using TMAG5170::Status;
 using Revision = BOARD::Sensor_Revision;
 using Range    = Revision::Range;
 
@@ -48,39 +50,39 @@ struct AxisStats {
 };
 
 struct Samples {
-  uint16_t        count;
-  uint16_t        failed;
-  TMAG5170_Status first_error;
-  AxisStats       axis[3];
+  uint16_t  count;
+  uint16_t  failed;
+  Status    first_error;
+  AxisStats axis[3];
 };
 
-static TMAG5170_Sensor<Revision> default_configuration(void) {
-  TMAG5170_Sensor<Revision> config = {
-    .magnetic_channels    = TMAG5170_Magnetic_Channels::XYZ,
+static Sensor<Revision> default_configuration(void) {
+  Sensor<Revision> config = {
+    .magnetic_channels    = TMAG5170::MagneticChannels::XYZ,
     .x_range              = RANGE,
     .y_range              = RANGE,
     .z_range              = RANGE,
-    .trigger_mode         = TMAG5170_Trigger_Mode::SPI,
-    .conversion_averaging = TMAG5170_Conversion_Averaging::X1,
-    .operating_mode       = TMAG5170_Operating_Mode::ACTIVE_TRIGGER,
+    .trigger_mode         = TMAG5170::TriggerMode::SPI,
+    .conversion_averaging = TMAG5170::ConversionAveraging::X1,
+    .operating_mode       = TMAG5170::OperatingMode::ACTIVE_TRIGGER,
   };
   return config;
 }
 
-static TMAG5170_Sensor<Revision> require_initialization(const BOARD::Sensor &sensor) {
-  TMAG5170_Sensor<Revision> driver = default_configuration();
-  const TMAG5170_Status     status = TMAG5170_InitSensor(&driver, sensor.cs_pin);
+static Sensor<Revision> require_initialization(const BOARD::Sensor &sensor) {
+  Sensor<Revision> driver = default_configuration();
+  const Status     status = init_sensor(&driver, sensor.cs_pin);
 
-  if (status != TMAG5170_Status::OK) {
+  if (status != Status::OK) {
     char message[48];
-    snprintf(message, sizeof(message), "init failed: %s", TMAG5170_StatusName(status));
+    snprintf(message, sizeof(message), "init failed: %s", status_name(status));
     TEST_IGNORE_MESSAGE(message);
   }
   return driver;
 }
 
-static Samples read_samples(const TMAG5170_Sensor<Revision> *driver, uint16_t count) {
-  Samples samples   = {0, 0, TMAG5170_Status::OK, {}};
+static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
+  Samples samples   = {0, 0, Status::OK, {}};
   double  sum[3]    = {0.0, 0.0, 0.0};
   double  sum_sq[3] = {0.0, 0.0, 0.0};
 
@@ -92,8 +94,8 @@ static Samples read_samples(const TMAG5170_Sensor<Revision> *driver, uint16_t co
     double b[3];
 
     delayMicroseconds(SAMPLE_PERIOD_US);
-    const TMAG5170_Status status = TMAG5170_GetMagField_mT(driver, &b[0], &b[1], &b[2]);
-    if (status != TMAG5170_Status::OK) {
+    const Status status = get_magfield_mT(driver, &b[0], &b[1], &b[2]);
+    if (status != Status::OK) {
       if (samples.failed == 0) {
         samples.first_error = status;
       }
@@ -120,8 +122,8 @@ static Samples read_samples(const TMAG5170_Sensor<Revision> *driver, uint16_t co
 
 // Initialise a sensor and read NUM_SAMPLES, skipping the test if it cannot
 static Samples require_samples(const BOARD::Sensor &sensor) {
-  const TMAG5170_Sensor<Revision> driver  = require_initialization(sensor);
-  const Samples                   samples = read_samples(&driver, NUM_SAMPLES);
+  const Sensor<Revision> driver  = require_initialization(sensor);
+  const Samples          samples = read_samples(&driver, NUM_SAMPLES);
 
   if (samples.count == 0) {
     TEST_IGNORE_MESSAGE("no sample read without error");
@@ -167,15 +169,15 @@ static void test_cs_pulled_up(const BOARD::Sensor &sensor) {
 
 // SPI communication and CRC both ways, the fitted revision, and config readback
 static void test_init(const BOARD::Sensor &sensor) {
-  TMAG5170_Sensor<Revision> driver = default_configuration();
-  const TMAG5170_Status     status = TMAG5170_InitSensor(&driver, sensor.cs_pin);
-  TEST_ASSERT_EQUAL_MESSAGE(TMAG5170_Status::OK, status, TMAG5170_StatusName(status));
+  Sensor<Revision> driver = default_configuration();
+  const Status     status = init_sensor(&driver, sensor.cs_pin);
+  TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, status_name(status));
 }
 
 // Every read succeeds; prints the statistics as a record of the board
 static void test_read(const BOARD::Sensor &sensor) {
-  const TMAG5170_Sensor<Revision> driver  = require_initialization(sensor);
-  const Samples                   samples = read_samples(&driver, NUM_SAMPLES);
+  const Sensor<Revision> driver  = require_initialization(sensor);
+  const Samples          samples = read_samples(&driver, NUM_SAMPLES);
 
   if (samples.count > 0) {
     char message[96];
@@ -195,7 +197,7 @@ static void test_read(const BOARD::Sensor &sensor) {
   }
 
   char message[48];
-  snprintf(message, sizeof(message), "failed reads, first: %s", TMAG5170_StatusName(samples.first_error));
+  snprintf(message, sizeof(message), "failed reads, first: %s", status_name(samples.first_error));
   TEST_ASSERT_EQUAL_UINT16_MESSAGE(0, samples.failed, message);
 }
 
@@ -220,8 +222,8 @@ static void test_not_saturated(const BOARD::Sensor &sensor) {
   for (uint8_t axis = 0; axis < 3; ++axis) {
     char message[32];
     snprintf(message, sizeof(message), "%c saturated", AXIS_NAMES[axis]);
-    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].max < TMAG5170_Code_mT(0x7FFF, RANGE), message);
-    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].min > TMAG5170_Code_mT(0x8000, RANGE), message);
+    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].max < code_mT(0x7FFF, RANGE), message);
+    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].min > code_mT(0x8000, RANGE), message);
   }
 }
 
@@ -243,11 +245,12 @@ static void test_readings_update(const BOARD::Sensor &sensor) {
 // ALERT is only ever pulled low or released (open-drain), never driven high.
 static void test_alert_pulled_up(void) {
   for (const BOARD::Sensor &sensor : BOARD::SENSORS) {
-    TMAG5170_Sensor<Revision> driver = default_configuration();
-    (void)TMAG5170_InitSensor(&driver, sensor.cs_pin); // failures are reported by test_init
-    const uint16_t        alert_config = TMAG5170_FieldSet(SYSTEM_CONFIG::TRIGGER_MODE, TMAG5170_Trigger_Mode::ALERT);
-    const TMAG5170_Status status = TMAG5170_WriteVerifyRegister(driver.cs_pin, SENSOR_CONFIG::ADDRESS, alert_config);
-    TEST_ASSERT_EQUAL(status, TMAG5170_Status::OK);
+    Sensor<Revision> driver = default_configuration();
+    (void)TMAG5170::init_sensor(&driver, sensor.cs_pin); // failures are reported by test_init
+    const uint16_t alert_config = set_field(TMAG5170::SYSTEM_CONFIG::TRIGGER_MODE, TMAG5170::TriggerMode::ALERT);
+    const Status   status =
+      TMAG5170::write_verify_register(driver.cs_pin, TMAG5170::SENSOR_CONFIG::ADDRESS, alert_config);
+    TEST_ASSERT_EQUAL(status, Status::OK);
   }
 
   pinMode(BOARD::ALERT_PIN, OUTPUT_OPENDRAIN);

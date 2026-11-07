@@ -3,14 +3,15 @@
  */
 
 /* Includes ------------------------------------------------------------*/
-#include <unity.h>
 #include "TMAG5170_Registers.h"
+
+#include <unity.h>
 
 
 /* Helpers -------------------------------------------------------------*/
 
 // CRC-4 by polynomial long division: (seed * x^32 + frame * x^4) mod (x^4 + x + 1)
-static uint8_t CRC4_LongDivision(uint32_t word) {
+static uint8_t CRC4_long_division(uint32_t word) {
   uint64_t value = ((uint64_t)(word & 0xFFFFFFF0UL) << 4) ^ ((uint64_t)TMAG5170_CRC_SEED << 32);
 
   for (int8_t i = 35; i >= 4; --i) {
@@ -36,7 +37,7 @@ static void ToFrame(uint32_t word, uint8_t frame[4]) {
 static void test_CRC4_check_value(void) {
   uint8_t frame[4];
   ToFrame(0x0F000400UL, frame);
-  TEST_ASSERT_EQUAL_HEX8(0x7, TMAG5170_CRC4(frame));
+  TEST_ASSERT_EQUAL_HEX8(0x7, TMAG5170::CRC4(frame));
 }
 
 static void test_CRC4_ignores_crc_field(void) {
@@ -44,7 +45,7 @@ static void test_CRC4_ignores_crc_field(void) {
   ToFrame(0x0F000400UL, frame);
   for (uint8_t nibble = 0; nibble <= 0x0F; ++nibble) {
     frame[3] = nibble; // low byte of the frame is 0x00
-    TEST_ASSERT_EQUAL_HEX8(0x7, TMAG5170_CRC4(frame));
+    TEST_ASSERT_EQUAL_HEX8(0x7, TMAG5170::CRC4(frame));
   }
 }
 
@@ -65,7 +66,7 @@ static void test_CRC4_matches_long_division(void) {
 
   for (uint32_t word : words) {
     ToFrame(word, frame);
-    TEST_ASSERT_EQUAL_HEX8(CRC4_LongDivision(word), TMAG5170_CRC4(frame));
+    TEST_ASSERT_EQUAL_HEX8(CRC4_long_division(word), TMAG5170::CRC4(frame));
   }
 
   // Walk a pseudo-random sequence of frames (xorshift32)
@@ -75,7 +76,7 @@ static void test_CRC4_matches_long_division(void) {
     state ^= state >> 17;
     state ^= state << 5;
     ToFrame(state, frame);
-    TEST_ASSERT_EQUAL_HEX8(CRC4_LongDivision(state), TMAG5170_CRC4(frame));
+    TEST_ASSERT_EQUAL_HEX8(CRC4_long_division(state), TMAG5170::CRC4(frame));
   }
 }
 
@@ -86,7 +87,7 @@ static void test_CRC4_detects_single_bit_errors(void) {
 
   for (uint8_t bit = 4; bit < 32; ++bit) {
     ToFrame(word ^ (1UL << bit), frame);
-    TEST_ASSERT_NOT_EQUAL(0x7, TMAG5170_CRC4(frame));
+    TEST_ASSERT_NOT_EQUAL(0x7, TMAG5170::CRC4(frame));
   }
 }
 

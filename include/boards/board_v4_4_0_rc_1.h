@@ -9,8 +9,9 @@
 #ifndef BOARD_V4_4_0_RC_1_H
 #define BOARD_V4_4_0_RC_1_H
 
-#include <stdint.h>
 #include "TMAG5170.h"
+
+#include <stdint.h>
 
 namespace BOARD_V4_4_0_RC_1 {
 
@@ -19,7 +20,7 @@ namespace BOARD_V4_4_0_RC_1 {
 constexpr const char *NAME = "4.4.0-rc.1";
 
 // Revision of every fitted sensor
-using Sensor_Revision = TMAG5170A2;
+using Sensor_Revision = TMAG5170::TMAG5170A2;
 
 
 /* Pins ----------------------------------------------------------------*/

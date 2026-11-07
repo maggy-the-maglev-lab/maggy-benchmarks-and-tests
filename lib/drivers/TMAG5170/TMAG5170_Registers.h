@@ -12,9 +12,11 @@
 #ifndef TMAG5170_REGISTERS_H
 #define TMAG5170_REGISTERS_H
 
-#include <stdint.h>
 #include "TMAG5170.h"
 
+#include <stdint.h>
+
+namespace TMAG5170 {
 
 /*  Register map
  *  Fields are listed from MSB to LSB as in the
@@ -224,21 +226,25 @@ constexpr bitfield MAGNITUDE_RESULT = {15, 0};
 
 
 /*  Bitfield access  */
-static constexpr uint16_t TMAG5170_FieldMask(bitfield field) {
+static constexpr uint16_t fieldmask(bitfield field) {
   return (uint16_t)(((1UL << (field.msb - field.lsb + 1)) - 1UL) << field.lsb);
 }
 
-template <typename T> static constexpr uint16_t TMAG5170_FieldSet(bitfield field, T value) {
-  return (uint16_t)(((uint16_t)value << field.lsb) & TMAG5170_FieldMask(field));
+template <typename T> static constexpr uint16_t set_field(bitfield field, T value) {
+  return (uint16_t)(((uint16_t)value << field.lsb) & fieldmask(field));
 }
 
-static constexpr uint16_t TMAG5170_FieldGet(bitfield field, uint16_t reg) {
-  return (uint16_t)((reg & TMAG5170_FieldMask(field)) >> field.lsb);
+static constexpr uint16_t get_field(bitfield field, uint16_t reg) {
+  return (uint16_t)((reg & fieldmask(field)) >> field.lsb);
 }
 
+/*  Convert a 16-bit two's complement X/Y/Z_CH_RESULT code to [mT]: B = code * range / 2^15  */
+template <typename Range> static constexpr double code_mT(uint16_t code, Range range) {
+  return ((double)(int16_t)code) * full_scale_mT(range) / 32768.0;
+}
 
 /*  Full-scale magnetic range [mT] of an X/Y/Z_RANGE setting  */
-static constexpr double TMAG5170_FullScale_mT(TMAG5170A1::Range range) {
+static constexpr double full_scale_mT(TMAG5170A1::Range range) {
   switch (range) {
   case TMAG5170A1::Range::PM_25mT:
     return 25.0;
@@ -249,7 +255,7 @@ static constexpr double TMAG5170_FullScale_mT(TMAG5170A1::Range range) {
   }
 }
 
-static constexpr double TMAG5170_FullScale_mT(TMAG5170A2::Range range) {
+static constexpr double full_scale_mT(TMAG5170A2::Range range) {
   switch (range) {
   case TMAG5170A2::Range::PM_75mT:
     return 75.0;
@@ -260,16 +266,11 @@ static constexpr double TMAG5170_FullScale_mT(TMAG5170A2::Range range) {
   }
 }
 
-/*  Convert a 16-bit two's complement X/Y/Z_CH_RESULT code to [mT]: B = code * range / 2^15  */
-template <typename Range> static constexpr double TMAG5170_Code_mT(uint16_t code, Range range) {
-  return ((double)(int16_t)code) * TMAG5170_FullScale_mT(range) / 32768.0;
-}
-
-
 /*  CRC-4 over the 32-bit frame with its CRC field (bits 3:0) set to zero.
  *  Check value: the frame 0x0F000400 has CRC 0x7.
  */
-static inline uint8_t TMAG5170_CRC4(const uint8_t frame[4]) {
+
+static inline uint8_t CRC4(const uint8_t frame[4]) {
   uint32_t word = ((uint32_t)frame[0] << 24) | //
                   ((uint32_t)frame[1] << 16) | //
                   ((uint32_t)frame[2] << 8) |  //
@@ -284,19 +285,20 @@ static inline uint8_t TMAG5170_CRC4(const uint8_t frame[4]) {
   return crc;
 }
 
-
 /*  Check a received frame. A frame of all 0x00 or all 0xFF means MISO was not driven: no sensor
  *  answered. Neither has a valid CRC (0x9 and 0xE), so no valid frame is reported as NO_RESPONSE.
  */
-static inline TMAG5170_Status TMAG5170_CheckRxFrame(const uint8_t frame[4]) {
+static inline Status check_rx_frame(const uint8_t frame[4]) {
   const bool all_low  = (frame[0] | frame[1] | frame[2] | frame[3]) == 0x00;
   const bool all_high = (frame[0] & frame[1] & frame[2] & frame[3]) == 0xFF;
 
   if (all_low || all_high) {
-    return TMAG5170_Status::NO_RESPONSE;
+    return Status::NO_RESPONSE;
   }
 
-  return (frame[3] & 0x0F) == TMAG5170_CRC4(frame) ? TMAG5170_Status::OK : TMAG5170_Status::CRC_ERROR;
+  return (frame[3] & 0x0F) == CRC4(frame) ? Status::OK : Status::CRC_ERROR;
 }
+
+} // namespace TMAG5170
 
 #endif // TMAG5170_REGISTERS_H
