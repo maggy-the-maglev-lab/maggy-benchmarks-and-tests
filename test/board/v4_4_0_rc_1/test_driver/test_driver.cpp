@@ -37,6 +37,9 @@ constexpr uint16_t NUM_SAMPLES = 100;
 // Longer than one 3-axis conversion at 1x averaging (10 ksps, DEVICE_CONFIG.CONV_AVG, datasheet section 7.6.1)
 constexpr uint32_t SAMPLE_PERIOD_US = 1000;
 
+// Reads attempted in continuous mode before a whole conversion set must have been read
+constexpr uint8_t MAX_READ_ATTEMPTS = 10;
+
 
 /* Helpers -------------------------------------------------------------*/
 
@@ -50,16 +53,31 @@ template <typename R> static Sensor<R> default_configuration(void) {
   return config;
 }
 
+// In continuous mode, conversions run independently of the reads, so one can finish between the X, Y and Z
+// frames of a read. The driver reports that as MIXED_CONVERSIONS, and the read is retried. In trigger modes a
+// mixed read is a fault, so it is returned.
+static Status read_whole_set(const Sensor<Revision> *sensor, TMAG5170::Reading *reading) {
+  Status status = get_magfield_mT(sensor, reading);
+
+  for (uint8_t attempt = 1; attempt < MAX_READ_ATTEMPTS; ++attempt) {
+    if (status != Status::MIXED_CONVERSIONS || sensor->operating_mode != TMAG5170::OperatingMode::ACTIVE_MEASURE) {
+      break;
+    }
+    status = get_magfield_mT(sensor, reading);
+  }
+  return status;
+}
+
 static void assert_successful_initialization_and_read(Sensor<Revision> *sensor, const char *config_name) {
-  char   message[64];
-  double bx, by, bz;
-  Status status;
+  char              message[64];
+  TMAG5170::Reading reading;
+  Status            status;
 
   status = init_sensor(sensor, CS_PIN);
   snprintf(message, sizeof(message), "init, %s: %s", config_name, status_name(status));
   TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, message);
 
-  status = get_magfield_mT(sensor, &bx, &by, &bz);
+  status = get_magfield_mT(sensor, &reading);
   snprintf(message, sizeof(message), "read, %s: %s", config_name, status_name(status));
   TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, message);
 }
@@ -67,22 +85,23 @@ static void assert_successful_initialization_and_read(Sensor<Revision> *sensor, 
 // A result that never changes means no new conversions are being made.
 // Relies on the noise being above 1 LSB: measured 0.10-0.17 mT at 1x averaging, against 9.2 uT/LSB at 300 mT.
 static void assert_readings_update(const Sensor<Revision> *sensor) {
-  double first[3], b[3];
-  bool   changed[3] = {false, false, false};
-  Status status;
+  TMAG5170::Reading first;
+  TMAG5170::Reading reading;
+  bool              changed[3] = {false, false, false};
+  Status            status;
 
   delayMicroseconds(SAMPLE_PERIOD_US);
-  status = get_magfield_mT(sensor, &first[0], &first[1], &first[2]);
+  status = read_whole_set(sensor, &first);
   TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, status_name(status));
 
   for (uint16_t n = 0; n < NUM_SAMPLES; ++n) {
     delayMicroseconds(SAMPLE_PERIOD_US);
-    status = get_magfield_mT(sensor, &b[0], &b[1], &b[2]);
+    status = read_whole_set(sensor, &reading);
     TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, status_name(status));
-    for (uint8_t axis = 0; axis < 3; ++axis) {
-      changed[axis] = changed[axis] || (b[axis] != first[axis]);
-    }
-    Serial.printf("X: %.3f, Y: %.3f, Z: %.3f\n", b[0], b[1], b[2]);
+    changed[0] = changed[0] || (reading.x_mT != first.x_mT);
+    changed[1] = changed[1] || (reading.y_mT != first.y_mT);
+    changed[2] = changed[2] || (reading.z_mT != first.z_mT);
+    Serial.printf("X: %.3f, Y: %.3f, Z: %.3f\n", reading.x_mT, reading.y_mT, reading.z_mT);
   }
 
   TEST_ASSERT_TRUE_MESSAGE(changed[0], "X result never changed");

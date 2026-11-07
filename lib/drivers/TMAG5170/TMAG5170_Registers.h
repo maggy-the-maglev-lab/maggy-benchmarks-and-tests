@@ -285,6 +285,22 @@ static inline uint8_t CRC4(const uint8_t frame[4]) {
   return crc;
 }
 
+/* Extract register data of a regular 32-bit RX frame
+
+From the datasheet (Figure 7-11) we know that during a regular frame, the information is
+returned in the following manner:
+- 31:24 - Last eight status bits (STAT[11:4])
+-  23:8 - 16-bit data
+-   7:4 - First four status bits (STAT[3:0])
+-   3:0 - CRC
+ */
+static inline uint16_t rx_data(const uint8_t frame[4]) { return (uint16_t)(((uint16_t)frame[1] << 8) | frame[2]); }
+
+/*  SET_COUNT, the rolling 3-bit count of conversion sets, from STAT[2:0] (frame bits 6:4) of an RX frame.
+ *  STAT[2:0] carry SET_COUNT when the previous TX frame had CMD1 = 0 (see datasheet Figures 7-10 and 7-11).
+ */
+static inline uint8_t rx_set_count(const uint8_t frame[4]) { return (uint8_t)((frame[3] >> 4) & 0x07); }
+
 /*  Check a received frame. A frame of all 0x00 or all 0xFF means MISO was not driven: no sensor
  *  answered. Neither has a valid CRC (0x9 and 0xE), so no valid frame is reported as NO_RESPONSE.
  */

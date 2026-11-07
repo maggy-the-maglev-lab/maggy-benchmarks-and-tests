@@ -91,10 +91,10 @@ static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
   }
 
   for (uint16_t n = 0; n < count; ++n) {
-    double b[3];
+    TMAG5170::Reading reading;
 
     delayMicroseconds(SAMPLE_PERIOD_US);
-    const Status status = get_magfield_mT(driver, &b[0], &b[1], &b[2]);
+    const Status status = get_magfield_mT(driver, &reading);
     if (status != Status::OK) {
       if (samples.failed == 0) {
         samples.first_error = status;
@@ -103,6 +103,7 @@ static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
       continue;
     }
 
+    const double b[3] = {reading.x_mT, reading.y_mT, reading.z_mT};
     ++samples.count;
     for (uint8_t axis = 0; axis < 3; ++axis) {
       samples.axis[axis].min = fmin(samples.axis[axis].min, b[axis]);

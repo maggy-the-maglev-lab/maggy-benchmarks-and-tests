@@ -104,8 +104,8 @@ static uint8_t read_all(const Sensor<Revision> drivers[BOARD::NUM_SENSORS]) {
   uint8_t failed = 0;
 
   for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
-    double bx, by, bz;
-    if (TMAG5170::get_magfield_mT(&drivers[i], &bx, &by, &bz) != Status::OK) {
+    TMAG5170::Reading reading;
+    if (TMAG5170::get_magfield_mT(&drivers[i], &reading) != Status::OK) {
       ++failed;
     }
   }
@@ -115,8 +115,8 @@ static uint8_t read_all(const Sensor<Revision> drivers[BOARD::NUM_SENSORS]) {
 
 /* Tests ---------------------------------------------------------------*/
 
-// Time of one sensor read (3 SPI frames). Reads back to back, so this measures the bus, not
-// conversion freshness.
+// Time of one sensor read (3 SPI frames). Reads are one period apart, so each conversion has finished
+// before the next read. If these were run back to back, a conversion could finish mid-read (MIXED_CONVERSIONS).
 static void test_read_one_sensor(void) {
   Sensor<Revision> drivers[BOARD::NUM_SENSORS];
   require_all_initialized(drivers);
@@ -125,10 +125,11 @@ static void test_read_one_sensor(void) {
   TimeStats               stats  = empty_time_stats();
 
   for (uint16_t n = 0; n < NUM_READS; ++n) {
-    double bx, by, bz;
+    TMAG5170::Reading reading;
 
+    delayMicroseconds(PERIOD_US);
     const uint32_t start  = ARM_DWT_CYCCNT;
-    const Status   status = TMAG5170::get_magfield_mT(&driver, &bx, &by, &bz);
+    const Status   status = TMAG5170::get_magfield_mT(&driver, &reading);
     add_time(&stats, ARM_DWT_CYCCNT - start);
 
     TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, TMAG5170::status_name(status));
@@ -146,6 +147,7 @@ static void test_read_all_sensors_within_period(void) {
   uint32_t  failed = 0;
 
   for (uint16_t n = 0; n < NUM_READS; ++n) {
+    delayMicroseconds(PERIOD_US);
     const uint32_t start = ARM_DWT_CYCCNT;
     failed += read_all(drivers);
     add_time(&stats, ARM_DWT_CYCCNT - start);

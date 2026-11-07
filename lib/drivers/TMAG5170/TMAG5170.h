@@ -691,7 +691,7 @@ value should be constant during 360 degree measurements
 
 /*  SPI port and clock (TMAG5170 supports up to 10 MHz, SPI mode 0)  */
 #define TMAG5170_SPI_PORT SPI
-constexpr uint32_t SPI_CLOCK_HZ = 4000000;
+constexpr uint32_t SPI_CLOCK_HZ = 10000000;
 
 /*  Width of the (active-low) ALERT trigger pulse [us]  */
 constexpr uint32_t ALERT_PULSE_US = 2;
@@ -735,6 +735,14 @@ template <typename Revision> struct Sensor {
   OperatingMode             operating_mode;
 };
 
+/*  One X/Y/Z reading. All three axes come from the same conversion set.  */
+struct Reading {
+  double  x_mT;
+  double  y_mT;
+  double  z_mT;
+  uint8_t set_count; // CONV_STATUS.SET_COUNT of the set: advances by 1 (mod 8) per conversion
+};
+
 
 /*  Status --------------------------------------------------------------*/
 
@@ -745,6 +753,7 @@ enum class Status : uint8_t {
   CRC_ERROR             = 0x2, // RX frame CRC does not match its contents
   WRONG_REVISION        = 0x3, // TEST_CONFIG.VER is not the revision the sensor was initialised as
   VERIFICATION_MISMATCH = 0x4, // Register read does not match register write
+  MIXED_CONVERSIONS     = 0x5, // SET_COUNT changed between the X, Y and Z frames of one read
 };
 
 static inline const char *status_name(Status status) {
@@ -759,6 +768,8 @@ static inline const char *status_name(Status status) {
     return "WRONG_REVISION";
   case Status::VERIFICATION_MISMATCH:
     return "VERIFICATION_MISMATCH";
+  case Status::MIXED_CONVERSIONS:
+    return "MIXED_CONVERSIONS";
   }
   return "UNKNOWN";
 }
@@ -769,8 +780,8 @@ static inline const char *status_name(Status status) {
 // Configure a sensor and start it in sensor->operating_mode
 template <typename Revision> Status init_sensor(Sensor<Revision> *sensor, uint8_t cs_pin);
 
-// Read the X, Y and Z results [mT]. The outputs are only written when the returned status is OK.
-template <typename Revision> Status get_magfield_mT(const Sensor<Revision> *sensor, double *bx, double *by, double *bz);
+// Read the X, Y and Z results [mT]. `reading` is only written when the returned status is OK.
+template <typename Revision> Status get_magfield_mT(const Sensor<Revision> *sensor, Reading *reading);
 
 void trigger_alert(uint8_t alert_pin);
 

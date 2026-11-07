@@ -20,6 +20,7 @@ namespace TMAG5170 {
 
 /*  Private functions prototypes ----------------------------------------*/
 static TMAG5170::Status transfer(uint8_t cs_pin, uint8_t tx[4], uint8_t rx[4]);
+static TMAG5170::Status read_frame(uint8_t cs_pin, uint8_t reg, uint8_t cmd, uint8_t rx[4]);
 
 static constexpr bool
 conversion_triggered_by_SPI(TMAG5170::OperatingMode operating_mode, TMAG5170::TriggerMode trigger_mode) {
@@ -111,10 +112,9 @@ template <typename Revision> Status init_sensor(Sensor<Revision> *sensor, uint8_
   return Status::OK;
 }
 
-template <typename Revision>
-Status get_magfield_mT(const Sensor<Revision> *sensor, double *bx, double *by, double *bz) {
-  Status   status;
-  uint16_t raw_x, raw_y, raw_z;
+template <typename Revision> Status get_magfield_mT(const Sensor<Revision> *sensor, Reading *reading) {
+  Status  status;
+  uint8_t rx_x[4], rx_y[4], rx_z[4];
 
   // In active trigger mode, the last read triggers the next conversion,
   // which then runs during the remainder of the sample period
@@ -123,31 +123,39 @@ Status get_magfield_mT(const Sensor<Revision> *sensor, double *bx, double *by, d
                               : TMAG5170_CMD_NONE;
 
   // Read conversion results
-  status = read_register(sensor->cs_pin, X_CH_RESULT::ADDRESS, &raw_x, TMAG5170_CMD_NONE);
+  status = read_frame(sensor->cs_pin, X_CH_RESULT::ADDRESS, TMAG5170_CMD_NONE, rx_x);
   if (status != Status::OK) {
     return status;
   }
-  status = read_register(sensor->cs_pin, Y_CH_RESULT::ADDRESS, &raw_y, TMAG5170_CMD_NONE);
+  status = read_frame(sensor->cs_pin, Y_CH_RESULT::ADDRESS, TMAG5170_CMD_NONE, rx_y);
   if (status != Status::OK) {
     return status;
   }
-  status = read_register(sensor->cs_pin, Z_CH_RESULT::ADDRESS, &raw_z, final_cmd);
+  status = read_frame(sensor->cs_pin, Z_CH_RESULT::ADDRESS, final_cmd, rx_z);
   if (status != Status::OK) {
     return status;
   }
 
+  // Every frame carries SET_COUNT. If it changed between frames, a conversion finished mid-read
+  // and the results come from different conversion sets.
+  const uint8_t set_count = rx_set_count(rx_x);
+  if (rx_set_count(rx_y) != set_count || rx_set_count(rx_z) != set_count) {
+    return Status::MIXED_CONVERSIONS;
+  }
+
   // Convert to [mT] units
-  *bx = code_mT(raw_x, sensor->x_range);
-  *by = code_mT(raw_y, sensor->y_range);
-  *bz = code_mT(raw_z, sensor->z_range);
+  reading->x_mT      = code_mT(rx_data(rx_x), sensor->x_range);
+  reading->y_mT      = code_mT(rx_data(rx_y), sensor->y_range);
+  reading->z_mT      = code_mT(rx_data(rx_z), sensor->z_range);
+  reading->set_count = set_count;
 
   return Status::OK;
 }
 
 template Status init_sensor(Sensor<TMAG5170A1> *sensor, uint8_t cs_pin);
 template Status init_sensor(Sensor<TMAG5170A2> *sensor, uint8_t cs_pin);
-template Status get_magfield_mT(const Sensor<TMAG5170A1> *sensor, double *bx, double *by, double *bz);
-template Status get_magfield_mT(const Sensor<TMAG5170A2> *sensor, double *bx, double *by, double *bz);
+template Status get_magfield_mT(const Sensor<TMAG5170A1> *sensor, Reading *reading);
+template Status get_magfield_mT(const Sensor<TMAG5170A2> *sensor, Reading *reading);
 
 
 /*  Start a conversion on all sensors sharing the ALERT line  */
@@ -188,20 +196,26 @@ Status write_verify_register(uint8_t cs_pin, uint8_t reg, uint16_t data) {
 
 
 Status read_register(uint8_t cs_pin, uint8_t reg, uint16_t *data, uint8_t cmd) {
-  uint8_t tx[4] = {(uint8_t)(TMAG5170_READ_FLAG | (reg & 0x7F)), 0x00, 0x00, (uint8_t)((cmd & 0x0F) << 4)};
   uint8_t rx[4];
 
-  const Status status = transfer(cs_pin, tx, rx);
+  const Status status = read_frame(cs_pin, reg, cmd, rx);
   if (status != Status::OK) {
     return status;
   }
 
-  *data = ((uint16_t)rx[1] << 8) | rx[2];
+  *data = rx_data(rx);
 
   return Status::OK;
 }
 
 /*  Private functions definitions ---------------------------------------*/
+
+/*  Read one register. Returns the whole RX frame, whose status bits get_magfield_mT needs.  */
+static Status read_frame(uint8_t cs_pin, uint8_t reg, uint8_t cmd, uint8_t rx[4]) {
+  uint8_t tx[4] = {(uint8_t)(TMAG5170_READ_FLAG | (reg & 0x7F)), 0x00, 0x00, (uint8_t)((cmd & 0x0F) << 4)};
+
+  return transfer(cs_pin, tx, rx);
+}
 
 /*  Transfer one 32-bit frame. Adds the CRC to the TX frame and checks the RX frame
  *  (OK, NO_RESPONSE or CRC_ERROR).
