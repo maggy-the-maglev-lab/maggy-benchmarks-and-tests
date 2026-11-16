@@ -204,13 +204,13 @@ def check_build(info: Reply, head: str, allow_dirty: bool) -> None:
     commit = info.info["commit"]
     if info.info["dirty"] != "false" and not allow_dirty:
         sys.exit(
-            f"The firmware was built with uncommitted changes (on {commit[COMMIT_HASH_SHORT]}), so its source might be "
+            f"The firmware was built with uncommitted changes (on {commit[:COMMIT_HASH_SHORT]}), so its source might be "
             f"untraceable. Commit and upload new firmware, or pass --allow-dirty."
         )
     if commit != head:
         print(
-            f"Warning: the firmware was built from {commit[COMMIT_HASH_SHORT]}, but HEAD is {head[COMMIT_HASH_SHORT]}. The run is recorded "
-            f"against {commit[COMMIT_HASH_SHORT]}",
+            f"Warning: the firmware was built from {commit[:COMMIT_HASH_SHORT]}, but HEAD is {head[:COMMIT_HASH_SHORT]}. The run is recorded "
+            f"against {commit[:COMMIT_HASH_SHORT]}",
             file=sys.stderr,
         )
 
@@ -265,7 +265,7 @@ def save_run(
     folder = (
         RESULTS
         / board
-        / f"{captured:%Y%m%dT%H%M%SZ}_{benchmark}_{commit[COMMIT_HASH_SHORT]}"
+        / f"{captured:%Y%m%dT%H%M%SZ}_{benchmark}_{commit[:COMMIT_HASH_SHORT]}"
     )
     folder.mkdir(parents=True)  # never overwrite a run
 
