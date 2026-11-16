@@ -14,6 +14,8 @@
 
 #include <stdint.h>
 
+namespace TMAG5170 {
+
 /*  Device configuration ----------------------------------------------*/
 
 /* Conversion averaging (CONV_AVG)
@@ -29,7 +31,7 @@ effect (or to increase resolution)
 6h = Code not used, defaults to 000b if selected
 7h = Code not used, defaults to 000b if selected
 */
-enum class TMAG5170_Conversion_Averaging : uint8_t {
+enum class ConversionAveraging : uint8_t {
   X1  = 0x0,
   X2  = 0x1,
   X4  = 0x2,
@@ -46,7 +48,7 @@ Temperature coefficient of sense magnet
 2h = 0.03% /deg C (SmCo)
 3h = 0.2%/deg C (Ceramic)
 */
-enum class TMAG5170_Temperature_Coefficient : uint8_t {
+enum class TemperatureCoefficient : uint8_t {
   NONE    = 0x0,
   NDFEB   = 0x1,
   SMCO    = 0x2,
@@ -65,7 +67,7 @@ Selects operating mode
 6h = Deep sleep mode (wakes up at CS signal from controller)
 7h = Code not used, defaults to 000b if selected
 */
-enum class TMAG5170_Operating_Mode : uint8_t {
+enum class OperatingMode : uint8_t {
   CONFIGURATION     = 0x0,
   STANDBY           = 0x1,
   ACTIVE_MEASURE    = 0x2,
@@ -81,7 +83,7 @@ Enables data acquisition of the temperature channel
 0h = Temp channel disabled, Default
 1h = Temp channel enabled
 */
-enum class TMAG5170_Temperature_Channel_Enable : uint8_t {
+enum class TemperatureChannelEnable : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -92,7 +94,7 @@ Temperature conversion rate. It is linked to the CONV_AVG field
 0h = Same as other sensors per CONV_AVG, Default
 1h = Once per conversion set
 */
-enum class TMAG5170_Temperature_Conversion_Rate : uint8_t {
+enum class TemperatureConversionRate : uint8_t {
   SAME_AS_CONV_AVG    = 0x0,
   ONCE_PER_CONVERSION = 0x1,
 };
@@ -103,7 +105,7 @@ Enables temperature limit check
 0h = Temperature limit check off, Default
 1h = Temperature limit check on
 */
-enum class TMAG5170_Temperature_Limit_Check : uint8_t {
+enum class TemperatureLimitCheck : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -118,7 +120,7 @@ Enable angle calculation using two axis data
 2h = Y-Z-angle calculation enabled
 3h = X-Z-angle calculation enabled
 */
-enum class TMAG5170_Angle_Calculations : uint8_t {
+enum class AngleCalculations : uint8_t {
   NONE = 0x0,
   XY   = 0x1,
   YZ   = 0x2,
@@ -146,7 +148,7 @@ Dh = Code not used, defaults to 0000b if selected
 Eh = Code not used, defaults to 0000b if selected
 Fh = Code not used, defaults to 0000b if selected
 */
-enum class TMAG5170_Sleeptime : uint8_t {
+enum class Sleeptime : uint8_t {
   _1MS    = 0x0,
   _5MS    = 0x1,
   _10MS   = 0x2,
@@ -179,7 +181,7 @@ Dh = XZX channel enabled
 Eh = XYZYX channel enabled
 Fh = XYZZYX channel enabled
 */
-enum class TMAG5170_Magnetic_Channels : uint8_t {
+enum class MagneticChannels : uint8_t {
   NONE   = 0x0,
   X      = 0x1,
   Y      = 0x2,
@@ -221,7 +223,7 @@ Selects a diagnostic mode run
 2h = Run all data path diagnostics in sequence
 3h = Run only enabled data path diagnostics in sequence
 */
-enum class TMAG5170_Diagnostic_Mode : uint8_t {
+enum class DiagnosticMode : uint8_t {
   ALL_TOGETHER             = 0x0,
   ONLY_ENABLED_TOGETHER    = 0x1,
   ALL_IN_SEQUENCE          = 0x2,
@@ -240,7 +242,7 @@ mentioned in OPERATING_MODE.
 2h = Conversion start at ALERT pulse
 3h = Code not used, defaults to 00b if selected
 */
-enum class TMAG5170_Trigger_Mode : uint8_t {
+enum class TriggerMode : uint8_t {
   SPI   = 0x0,
   CS    = 0x1,
   ALERT = 0x2,
@@ -258,7 +260,7 @@ Data Type to be accessed from results registers via SPI
 6h = 12-Bit ZT data access
 7h = 12-Bit AM data access
 */
-enum class TMAG5170_Data_Type : uint8_t {
+enum class DataType : uint8_t {
   _32_BIT    = 0x0,
   _12_BIT_XY = 0x1,
   _12_BIT_XZ = 0x2,
@@ -275,7 +277,7 @@ Enables user controlled AFE diagnostic tests
 0h = Execution of AFE diagnostics is disabled, Default
 1h = Execution of AFE diagnostics is enabled
 */
-enum class TMAG5170_AFE_Diagnostics : uint8_t {
+enum class AFEDiagnostics : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -286,7 +288,7 @@ Enables magnetic field limit check on Z/Y/X axis
 0h = Z/Y/X axis limit check off, Default
 1h = Z/Y/X axis limit check on
 */
-enum class TMAG5170_Magnetic_Field_Limit_Check : uint8_t {
+enum class MagneticFieldLimitCheck : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -303,7 +305,7 @@ Latched ALERT mode select
      the corresponding status register (AFE_STATUS, SYS_STATUS, or
      result registers)
 */
-enum class TMAG5170_Alert_Latch : uint8_t {
+enum class AlertLatch : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -317,7 +319,7 @@ ALERT mode select
      based off the *_THRX_ALRT settings. In the switch mode the
      corresponding X_HLT_EN, Y_HLT_EN, Z_HLT_EN need to be set.
 */
-enum class TMAG5170_Alert_Mode : uint8_t {
+enum class AlertMode : uint8_t {
   INTERRUPT = 0x0,
   SWITCH    = 0x1,
 };
@@ -331,7 +333,7 @@ SYS_STATUS registers are set
 1h = ALERT output is asserted when any of the AFE_STATUS or
      SYS_STATUS bit is set
 */
-enum class TMAG5170_Alert_Status : uint8_t {
+enum class AlertStatus : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -345,7 +347,7 @@ complete
 1h = ALERT output is asserted when the configured set of
      conversions are complete
 */
-enum class TMAG5170_Alert_Result : uint8_t {
+enum class AlertResult : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -359,7 +361,7 @@ threshold before the ALERT response is initiated
 2h = 3-Conversion results
 3h = 4-Conversion results
 */
-enum class TMAG5170_Alert_Required_Conversions : uint8_t {
+enum class AlertRequiredConversions : uint8_t {
   x1 = 0x0,
   x2 = 0x1,
   x3 = 0x2,
@@ -374,7 +376,7 @@ Z/Y/X-Channel threshold ALERT enable
 1h = ALERT output is asserted when Z/Y/X-Axis magnetic thresholds are
      crossed
 */
-enum class TMAG5170_Alert_Threshold : uint8_t {
+enum class AlertThreshold : uint8_t {
   DISABLED = 0x0,
   ENABLED  = 0x1,
 };
@@ -412,7 +414,7 @@ Conversion data buffer is ready.
      conversion value)
 1h = Conversion data valid
 */
-enum class TMAG5170_Conversion_Ready : uint8_t {
+enum class ConversionReady : uint8_t {
   NOT_VALID = 0x0,
   VALID     = 0x1,
 };
@@ -423,7 +425,7 @@ Angle/Magnitude, Temperature, Z/Y/X-Channel data from current conversion
 0h = Data is not current
 1h = Data is current
 */
-enum class TMAG5170_Channel_Data_Current : uint8_t {
+enum class ChannelDataCurrent : uint8_t {
   NOT_CURRENT = 0x0,
   CURRENT     = 0x1,
 };
@@ -441,7 +443,7 @@ State of ALERT response
 2h = SYS status flag set
 3h = Flags set in both AFE and SYS status registers
 */
-enum class TMAG5170_Alert_Condition : uint8_t {
+enum class AlertCondition : uint8_t {
   NONE        = 0x0,
   AFE         = 0x1,
   SYS         = 0x2,
@@ -470,7 +472,7 @@ the AFE_STATUS register.
 1h = Device has experienced a hardware reset after a power down
      or brown-out
 */
-enum class TMAG5170_Config_Reset : uint8_t {
+enum class ConfigReset : uint8_t {
   ACKNOWLEDGED = 0x0,
   RESET        = 0x1,
 };
@@ -488,7 +490,7 @@ LDO_STAT   LDO error
 
 Also used for the error flags in SYS_STATUS.
 */
-enum class TMAG5170_Fault_Status : uint8_t {
+enum class FaultStatus : uint8_t {
   OK    = 0x0,
   FAULT = 0x1,
 };
@@ -501,7 +503,7 @@ Reflects the current state of the ALERT pin feed-back path
 0h = The input ALERT logic level is low
 1h = The input ALERT logic level is high
 */
-enum class TMAG5170_Alert_Level : uint8_t {
+enum class AlertLevel : uint8_t {
   LOGIC_LOW  = 0x0,
   LOGIC_HIGH = 0x1,
 };
@@ -536,7 +538,7 @@ Reports the status of operating mode
 
 Note: codes 4h-6h do not match OPERATING_MODE.
 */
-enum class TMAG5170_Operating_State : uint8_t {
+enum class OperatingState : uint8_t {
   CONFIGURATION  = 0x0,
   STANDBY        = 0x1,
   ACTIVE_MEASURE = 0x2,
@@ -552,7 +554,7 @@ Temperature/Z/Y/X-Channel threshold crossing detected
 0h = No threshold crossing detected
 1h = Threshold crossing detected
 */
-enum class TMAG5170_Threshold_Crossing : uint8_t {
+enum class ThresholdCrossing : uint8_t {
   NOT_DETECTED = 0x0,
   DETECTED     = 0x1,
 };
@@ -567,7 +569,7 @@ Indicates the version of the device
 2h = reserved
 3h = reserved
 */
-enum class TMAG5170_Version : uint8_t {
+enum class Version : uint8_t {
   A1 = 0x0,
   A2 = 0x1,
 };
@@ -578,7 +580,7 @@ Enable or disable CRC in SPI communication
 0h = CRC enabled in SPI communication (Default)
 1h = CRC disabled in SPI communication
 */
-enum class TMAG5170_CRC : uint8_t {
+enum class CRC : uint8_t {
   ENABLED  = 0x0,
   DISABLED = 0x1,
 };
@@ -593,7 +595,7 @@ and integrity checks
 2h = Start OSC counter driven by LFOSC
 3h = Stop OSC counter
 */
-enum class TMAG5170_Oscillator_Count_Control : uint8_t {
+enum class OscillatorCountControl : uint8_t {
   RESET       = 0x0,
   START_HFOSC = 0x1,
   START_LFOSC = 0x2,
@@ -621,7 +623,7 @@ correction to get accurate angle measurement
 2h = Y-axis is selected
 3h = Z-axis is selected
 */
-enum class TMAG5170_Gain_Axis : uint8_t {
+enum class GainAxis : uint8_t {
   NONE = 0x0,
   X    = 0x1,
   Y    = 0x2,
@@ -651,7 +653,7 @@ ANGLE_EN = 10b.
 OFFSET_VALUE2 is applied to Y when ANGLE_EN = 01b, and to Z when
 ANGLE_EN = 10b or 11b.
 */
-enum class TMAG5170_Offset_Selection : uint8_t {
+enum class OffsetSelection : uint8_t {
   NONE   = 0x0,
   VALUE1 = 0x1,
   VALUE2 = 0x2,
@@ -689,15 +691,19 @@ value should be constant during 360 degree measurements
 
 /*  SPI port and clock (TMAG5170 supports up to 10 MHz, SPI mode 0)  */
 #define TMAG5170_SPI_PORT SPI
-constexpr uint32_t TMAG5170_SPI_CLOCK_HZ = 4000000;
+constexpr uint32_t SPI_CLOCK_HZ = 10000000;
 
 /*  Width of the (active-low) ALERT trigger pulse [us]  */
-constexpr uint32_t TMAG5170_ALERT_PULSE_US = 2;
+constexpr uint32_t ALERT_PULSE_US = 1;
+static_assert(
+  ALERT_PULSE_US >= 1 && ALERT_PULSE_US <= 25,
+  "ALERT_PULSE_US must be within tw_trigger, 1 to 25 us (see datasheet section 6.3)"
+);
 
 
 /*  Types ---------------------------------------------------------------*/
 struct TMAG5170A1 {
-  static constexpr TMAG5170_Version VERSION = TMAG5170_Version::A1;
+  static constexpr Version VERSION = Version::A1;
   enum class Range : uint8_t {
     PM_50mT  = 0x0,
     PM_25mT  = 0x1,
@@ -705,7 +711,7 @@ struct TMAG5170A1 {
   };
 };
 struct TMAG5170A2 {
-  static constexpr TMAG5170_Version VERSION = TMAG5170_Version::A2;
+  static constexpr Version VERSION = Version::A2;
   enum class Range : uint8_t {
     PM_150mT = 0x0,
     PM_75mT  = 0x1,
@@ -715,31 +721,83 @@ struct TMAG5170A2 {
 
 
 /*  Per-sensor state (one instance per chip-select line)  */
-template <typename Revision> struct TMAG5170_Sensor {
+template <typename Revision> struct Sensor {
   using Range = typename Revision::Range;
 
-  uint8_t                              cs_pin;
-  TMAG5170_Magnetic_Channels           magnetic_channels;
-  Range                                x_range;
-  Range                                y_range;
-  Range                                z_range;
-  TMAG5170_Trigger_Mode                trigger_mode;
-  TMAG5170_Conversion_Averaging        conversion_averaging;
-  TMAG5170_Temperature_Channel_Enable  temperature_channel;
-  TMAG5170_Temperature_Coefficient     temperature_coefficient;
-  TMAG5170_Angle_Calculations          angle_calculations;
-  TMAG5170_Temperature_Conversion_Rate temperature_conversion_rate;
-  TMAG5170_Sleeptime                   sleep_time;
-  TMAG5170_Operating_Mode              operating_mode;
+  uint8_t                   cs_pin;
+  MagneticChannels          magnetic_channels;
+  Range                     x_range;
+  Range                     y_range;
+  Range                     z_range;
+  TriggerMode               trigger_mode;
+  ConversionAveraging       conversion_averaging;
+  TemperatureChannelEnable  temperature_channel;
+  TemperatureCoefficient    temperature_coefficient;
+  AngleCalculations         angle_calculations;
+  TemperatureConversionRate temperature_conversion_rate;
+  Sleeptime                 sleep_time;
+  OperatingMode             operating_mode;
+};
+
+/*  One X/Y/Z reading. All three axes come from the same conversion set.  */
+struct Reading {
+  double  x_mT;
+  double  y_mT;
+  double  z_mT;
+  uint8_t set_count; // CONV_STATUS.SET_COUNT of the set: advances by 1 (mod 8) per conversion
 };
 
 
-/*  Functions prototypes ------------------------------------------------*/
-template <typename Revision> bool TMAG5170_InitSensor(TMAG5170_Sensor<Revision> *sensor, uint8_t cs_pin);
-template <typename Revision>
-bool TMAG5170_GetMagField_mT(const TMAG5170_Sensor<Revision> *sensor, double *bx, double *by, double *bz);
+/*  Status --------------------------------------------------------------*/
 
-// void TMAG5170_InitAlertTrigger(uint8_t alertPin);
-void TMAG5170_TriggerAlert(uint8_t alert_pin);
+// Result of a driver call
+enum class Status : uint8_t {
+  OK                    = 0x0,
+  NO_RESPONSE           = 0x1, // RX frame all 0x00 or all 0xFF
+  CRC_ERROR             = 0x2, // RX frame CRC does not match its contents
+  WRONG_REVISION        = 0x3, // TEST_CONFIG.VER is not the revision the sensor was initialised as
+  VERIFICATION_MISMATCH = 0x4, // Register read does not match register write
+  MIXED_CONVERSIONS     = 0x5, // SET_COUNT changed between the X, Y and Z frames of one read
+};
+
+static inline const char *status_name(Status status) {
+  switch (status) {
+  case Status::OK:
+    return "OK";
+  case Status::NO_RESPONSE:
+    return "NO_RESPONSE";
+  case Status::CRC_ERROR:
+    return "CRC_ERROR";
+  case Status::WRONG_REVISION:
+    return "WRONG_REVISION";
+  case Status::VERIFICATION_MISMATCH:
+    return "VERIFICATION_MISMATCH";
+  case Status::MIXED_CONVERSIONS:
+    return "MIXED_CONVERSIONS";
+  }
+  return "UNKNOWN";
+}
+
+
+/*  Functions prototypes ------------------------------------------------*/
+
+// Configure a sensor and start it in sensor->operating_mode
+template <typename Revision> Status init_sensor(Sensor<Revision> *sensor, uint8_t cs_pin);
+
+// Read the X, Y and Z results [mT]. `reading` is only written when the returned status is OK.
+template <typename Revision> Status get_magfield_mT(const Sensor<Revision> *sensor, Reading *reading);
+
+// Configure the ALERT line shared by the sensors as an open-drain output, released
+void init_alert(uint8_t alert_pin);
+
+// Start a conversion on every sensor on the ALERT line that is in TRIGGER_MODE = ALERT
+void trigger_alert(uint8_t alert_pin);
+
+// Direct register control
+void   write_register(uint8_t cs_pin, uint8_t reg, uint16_t data);
+Status write_verify_register(uint8_t cs_pin, uint8_t reg, uint16_t data);
+Status read_register(uint8_t cs_pin, uint8_t reg, uint16_t *data, uint8_t cmd);
+
+} // namespace TMAG5170
 
 #endif // TMAG5170_H
