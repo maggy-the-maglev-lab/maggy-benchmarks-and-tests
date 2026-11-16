@@ -2,6 +2,7 @@
  * Board 4.4.0-rc.1: pins, geometry, sensor axes and mapping between chip-select and sensors
  *
  * 5 x TMAG5170A2 on SPI (LPSPI4, i.e. the driver default TMAG5170_SPI_PORT).
+ * 4 x INA214 on analog inputs, one per solenoid.
  *
  * Arduino-independent
  */
@@ -160,6 +161,26 @@ constexpr Point_mm MAGNETS_MM[NUM_MAGNETS] = {
   {+MAGNET_RADIUS_MM * DIAGONAL, -MAGNET_RADIUS_MM * DIAGONAL},
 };
 // clang-format on
+
+
+/* Current sensors -----------------------------------------------------*/
+
+constexpr double CURRENT_SHUNT_OHM   = 0.015;
+constexpr double CURRENT_REFERENCE_V = 1.65;
+
+struct Current_Sensor {
+  uint8_t     cur_index; // CUR_SOL line number in KiCad
+  uint8_t     pin;       // Teensy pin
+  const char *ref;       // Reference designator
+};
+
+// Current sensors, ordered as the solenoids they measure (see SOLENOIDS_MM)
+constexpr Current_Sensor CURRENT_SENSORS[NUM_SOLENOIDS] = {
+  {2, 22, "U12"}, // +x
+  {3, 20, "U13"}, // +y
+  {4, 21, "U10"}, // -x
+  {1, 23, "U9" }, // -y
+};
 
 } // namespace BOARD_V4_4_0_RC_1
 
