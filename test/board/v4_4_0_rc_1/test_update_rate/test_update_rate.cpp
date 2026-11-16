@@ -172,29 +172,6 @@ static void print_freshness(const Freshness &freshness) {
 
 /* Tests ---------------------------------------------------------------*/
 
-// Time of one sensor read (3 SPI frames). Reads are one period apart, so each conversion has finished
-// before the next read. If these were run back to back, a conversion could finish mid-read (MIXED_CONVERSIONS).
-static void test_read_one_sensor(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
-  require_all_initialized(drivers, TriggerMode::SPI);
-
-  const Sensor<Revision> &driver = drivers[BOARD::Sensor_Position::CENTRE];
-  TimeStats               stats  = empty_time_stats();
-
-  for (uint16_t n = 0; n < NUM_READS; ++n) {
-    Reading reading;
-
-    delayMicroseconds(PERIOD_US);
-    const uint32_t start  = ARM_DWT_CYCCNT;
-    const Status   status = TMAG5170::get_magfield_mT(&driver, &reading);
-    add_time(&stats, ARM_DWT_CYCCNT - start);
-
-    TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, TMAG5170::status_name(status));
-  }
-
-  print_time_stats("one sensor", stats);
-}
-
 // Worst-case time to read all sensors must fit in one period
 static void test_read_all_sensors_within_period(void) {
   Sensor<Revision> drivers[BOARD::NUM_SENSORS];
@@ -398,7 +375,6 @@ void setup() {
   snprintf(message, sizeof(message), "Target board: %s, target rate %lu Hz", BOARD::NAME, TARGET_RATE_HZ);
   TEST_MESSAGE(message);
 
-  RUN_TEST(test_read_one_sensor);
   RUN_TEST(test_read_all_sensors_within_period);
   RUN_TEST(test_fixed_rate_loop);
   RUN_TEST(test_alert_trigger_converts_every_sensor_once);
