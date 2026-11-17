@@ -19,7 +19,7 @@ namespace BOARD = BOARD_V4_4_0_RC_1;
 
 using TMAG5170::Sensor;
 using TMAG5170::Status;
-using Revision = BOARD::Sensor_Revision;
+using Revision = BOARD::SensorRevision;
 using Range    = Revision::Range;
 
 // A revision that is not fitted, which initialisation must reject
@@ -29,7 +29,7 @@ static_assert(!std::is_same<Revision, Wrong_Revision>::value, "Wrong_Revision mu
 constexpr Range RANGES[] = {Range::PM_75mT, Range::PM_150mT, Range::PM_300mT};
 
 // Sensor under test
-constexpr uint8_t CS_PIN = BOARD::SENSORS[BOARD::Sensor_Position::CENTRE].cs_pin;
+constexpr uint8_t CS_PIN = BOARD::SENSORS[BOARD::MagSensorPosition::CENTRE].cs_pin;
 
 // Samples taken when checking that readings update
 constexpr uint16_t NUM_SAMPLES = 100;

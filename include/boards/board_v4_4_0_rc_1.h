@@ -21,13 +21,13 @@ namespace BOARD_V4_4_0_RC_1 {
 constexpr const char *NAME = "4.4.0-rc.1";
 
 // Revision of every fitted sensor
-using Sensor_Revision = TMAG5170::TMAG5170A2;
+using SensorRevision = TMAG5170::TMAG5170A2;
 
 
 /* Pins ----------------------------------------------------------------*/
 
 // Number of TMAG5170 sensors
-constexpr uint8_t NUM_SENSORS = 5;
+constexpr uint8_t NUM_MAG_SENSORS = 5;
 
 // ALERT line shared by all sensors, 10k pull-up to 3.3 V.
 //  The sensor ALERT outputs are open-drain and wired-AND: the Teensy must only pull the line low or
@@ -77,7 +77,7 @@ struct Point_mm {
 
 // Position of a sensor in the cross (silkscreen frame), used as the index into SENSORS.
 // The values follow CS order (CS1 first).
-namespace Sensor_Position {
+namespace MagSensorPosition {
 enum Value : uint8_t {
   ARM_NEG_Y = 0,
   CENTRE    = 1,
@@ -85,9 +85,9 @@ enum Value : uint8_t {
   ARM_NEG_X = 3,
   ARM_POS_X = 4,
 };
-} // namespace Sensor_Position
+} // namespace MagSensorPosition
 
-struct Sensor {
+struct MagSensor {
   uint8_t     cs_index; // CS line number in KiCad
   uint8_t     cs_pin;   // Teensy pin
   const char *ref;      // Reference designator
@@ -97,9 +97,9 @@ struct Sensor {
 // Distance from the centre sensor to each arm sensor
 constexpr double SENSOR_SPACING_MM = 8.0;
 
-// Sensors, indexed by Sensor_Position
+// Sensors, indexed by MagSensorPosition
 // clang-format off
-constexpr Sensor SENSORS[NUM_SENSORS] = {
+constexpr MagSensor SENSORS[NUM_MAG_SENSORS] = {
   {1, 24, "U14", {0.0,                -SENSOR_SPACING_MM}}, // ARM_NEG_Y
   {2, 25, "U15", {0.0,                0.0               }}, // CENTRE
   {3, 26, "U16", {0.0,                +SENSOR_SPACING_MM}}, // ARM_POS_Y
@@ -108,25 +108,25 @@ constexpr Sensor SENSORS[NUM_SENSORS] = {
 };
 // clang-format on
 
-// Each row must lie on the arm its Sensor_Position names
+// Each row must lie on the arm its MagSensorPosition names
 static_assert(
-  SENSORS[Sensor_Position::CENTRE].position_mm.x == 0.0 && SENSORS[Sensor_Position::CENTRE].position_mm.y == 0.0,
+  SENSORS[MagSensorPosition::CENTRE].position_mm.x == 0.0 && SENSORS[MagSensorPosition::CENTRE].position_mm.y == 0.0,
   "SENSORS[CENTRE] is not at the centre"
 );
 static_assert(
-  SENSORS[Sensor_Position::ARM_POS_X].position_mm.x > 0.0 && SENSORS[Sensor_Position::ARM_POS_X].position_mm.y == 0.0,
+  SENSORS[MagSensorPosition::ARM_POS_X].position_mm.x > 0.0 && SENSORS[MagSensorPosition::ARM_POS_X].position_mm.y == 0.0,
   "SENSORS[ARM_POS_X] is not on the +X arm"
 );
 static_assert(
-  SENSORS[Sensor_Position::ARM_NEG_X].position_mm.x < 0.0 && SENSORS[Sensor_Position::ARM_NEG_X].position_mm.y == 0.0,
+  SENSORS[MagSensorPosition::ARM_NEG_X].position_mm.x < 0.0 && SENSORS[MagSensorPosition::ARM_NEG_X].position_mm.y == 0.0,
   "SENSORS[ARM_NEG_X] is not on the -X arm"
 );
 static_assert(
-  SENSORS[Sensor_Position::ARM_POS_Y].position_mm.x == 0.0 && SENSORS[Sensor_Position::ARM_POS_Y].position_mm.y > 0.0,
+  SENSORS[MagSensorPosition::ARM_POS_Y].position_mm.x == 0.0 && SENSORS[MagSensorPosition::ARM_POS_Y].position_mm.y > 0.0,
   "SENSORS[ARM_POS_Y] is not on the +Y arm"
 );
 static_assert(
-  SENSORS[Sensor_Position::ARM_NEG_Y].position_mm.x == 0.0 && SENSORS[Sensor_Position::ARM_NEG_Y].position_mm.y < 0.0,
+  SENSORS[MagSensorPosition::ARM_NEG_Y].position_mm.x == 0.0 && SENSORS[MagSensorPosition::ARM_NEG_Y].position_mm.y < 0.0,
   "SENSORS[ARM_NEG_Y] is not on the -Y arm"
 );
 
@@ -168,14 +168,14 @@ constexpr Point_mm MAGNETS_MM[NUM_MAGNETS] = {
 constexpr double CURRENT_SHUNT_OHM   = 0.015;
 constexpr double CURRENT_REFERENCE_V = 1.65;
 
-struct Current_Sensor {
+struct CurrentSensor {
   uint8_t     cur_index; // CUR_SOL line number in KiCad
   uint8_t     pin;       // Teensy pin
   const char *ref;       // Reference designator
 };
 
 // Current sensors, ordered as the solenoids they measure (see SOLENOIDS_MM)
-constexpr Current_Sensor CURRENT_SENSORS[NUM_SOLENOIDS] = {
+constexpr CurrentSensor CURRENT_SENSORS[NUM_SOLENOIDS] = {
   {2, 22, "U12"}, // +x
   {3, 20, "U13"}, // +y
   {4, 21, "U10"}, // -x

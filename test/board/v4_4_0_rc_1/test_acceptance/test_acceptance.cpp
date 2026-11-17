@@ -21,10 +21,14 @@ namespace BOARD = BOARD_V4_4_0_RC_1;
 
 /* Settings ------------------------------------------------------------*/
 
-using TMAG5170::Sensor;
-using TMAG5170::Status;
-using Revision = BOARD::Sensor_Revision;
-using Range    = Revision::Range;
+template <typename T>
+using MagSensor = TMAG5170::Sensor<T>;
+using MagStatus = TMAG5170::Status;
+
+using MagRevision        = BOARD::SensorRevision;
+using MagRange           = MagRevision::Range;
+using MagSensor_Info     = BOARD::MagSensor;
+using CurrentSensor_Info = BOARD::CurrentSensor;
 
 // Samples read per test
 constexpr uint16_t NUM_SAMPLES = 1000;
@@ -33,7 +37,7 @@ constexpr uint16_t NUM_SAMPLES = 1000;
 constexpr uint32_t SAMPLE_PERIOD_US = 1000;
 
 // Widest range, so the permanent magnets do not saturate the sensors
-constexpr Range RANGE = Range::PM_300mT;
+constexpr MagRange MAG_RANGE = MagRange::PM_300mT;
 
 // Time a pulled-down line is given to rise on its pull-up once released
 constexpr uint32_t PULL_UP_SETTLE_US = 100;
@@ -53,19 +57,19 @@ struct Stats {
   double std;
 };
 
-struct Samples {
-  uint16_t count;
-  uint16_t failed;
-  Status   first_error;
-  Stats    axis[3];
+struct MagSamples {
+  uint16_t  count;
+  uint16_t  failed;
+  MagStatus first_error;
+  Stats     axis[3];
 };
 
-static Sensor<Revision> default_configuration(void) {
-  Sensor<Revision> config = {
+static MagSensor<MagRevision> mag_default_configuration(void) {
+  MagSensor<MagRevision> config = {
     .magnetic_channels    = TMAG5170::MagneticChannels::XYZ,
-    .x_range              = RANGE,
-    .y_range              = RANGE,
-    .z_range              = RANGE,
+    .x_range              = MAG_RANGE,
+    .y_range              = MAG_RANGE,
+    .z_range              = MAG_RANGE,
     .trigger_mode         = TMAG5170::TriggerMode::SPI,
     .conversion_averaging = TMAG5170::ConversionAveraging::X1,
     .operating_mode       = TMAG5170::OperatingMode::ACTIVE_TRIGGER,
@@ -73,11 +77,11 @@ static Sensor<Revision> default_configuration(void) {
   return config;
 }
 
-static Sensor<Revision> require_initialization(const BOARD::Sensor &sensor) {
-  Sensor<Revision> driver = default_configuration();
-  const Status     status = init_sensor(&driver, sensor.cs_pin);
+static MagSensor<MagRevision> mag_require_initialization(const MagSensor_Info &sensor) {
+  MagSensor<MagRevision> driver = mag_default_configuration();
+  const MagStatus        status = TMAG5170::init_sensor(&driver, sensor.cs_pin);
 
-  if (status != Status::OK) {
+  if (status != MagStatus::OK) {
     char message[48];
     snprintf(message, sizeof(message), "init failed: %s", status_name(status));
     TEST_IGNORE_MESSAGE(message);
@@ -85,10 +89,10 @@ static Sensor<Revision> require_initialization(const BOARD::Sensor &sensor) {
   return driver;
 }
 
-static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
-  Samples samples   = {0, 0, Status::OK, {}};
-  double  sum[3]    = {0.0, 0.0, 0.0};
-  double  sum_sq[3] = {0.0, 0.0, 0.0};
+static MagSamples mag_read_samples(const MagSensor<MagRevision> *driver, uint16_t count) {
+  MagSamples samples   = {0, 0, MagStatus::OK, {}};
+  double     sum[3]    = {0.0, 0.0, 0.0};
+  double     sum_sq[3] = {0.0, 0.0, 0.0};
 
   for (Stats &a : samples.axis) {
     a = {INFINITY, -INFINITY, 0.0, 0.0};
@@ -98,8 +102,8 @@ static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
     TMAG5170::Reading reading;
 
     delayMicroseconds(SAMPLE_PERIOD_US);
-    const Status status = get_magfield_mT(driver, &reading);
-    if (status != Status::OK) {
+    const MagStatus status = get_magfield_mT(driver, &reading);
+    if (status != MagStatus::OK) {
       if (samples.failed == 0) {
         samples.first_error = status;
       }
@@ -126,9 +130,9 @@ static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
 }
 
 // Initialise a sensor and read NUM_SAMPLES, skipping the test if it cannot
-static Samples require_samples(const BOARD::Sensor &sensor) {
-  const Sensor<Revision> driver  = require_initialization(sensor);
-  const Samples          samples = read_samples(&driver, NUM_SAMPLES);
+static MagSamples mag_require_samples(const MagSensor_Info &sensor) {
+  const MagSensor<MagRevision> driver  = mag_require_initialization(sensor);
+  const MagSamples             samples = mag_read_samples(&driver, NUM_SAMPLES);
 
   if (samples.count == 0) {
     TEST_IGNORE_MESSAGE("no sample read without error");
@@ -184,7 +188,7 @@ static void test_sensor(void (*test)(const Part &), const char *name, const Part
 /* Sensors -------------------------------------------------------------*/
 
 // Pull CS low, release it, and check that its pull-up brings it back high
-static void test_cs_pulled_up(const BOARD::Sensor &sensor) {
+static void mag_test_cs_pulled_up(const MagSensor_Info &sensor) {
   pinMode(sensor.cs_pin, OUTPUT);
   digitalWrite(sensor.cs_pin, LOW);
   delayMicroseconds(PULL_UP_SETTLE_US);
@@ -195,16 +199,16 @@ static void test_cs_pulled_up(const BOARD::Sensor &sensor) {
 }
 
 // SPI communication and CRC both ways, the fitted revision, and config readback
-static void test_init(const BOARD::Sensor &sensor) {
-  Sensor<Revision> driver = default_configuration();
-  const Status     status = init_sensor(&driver, sensor.cs_pin);
-  TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, status_name(status));
+static void mag_test_init(const MagSensor_Info &sensor) {
+  MagSensor<MagRevision> driver = mag_default_configuration();
+  const MagStatus        status = TMAG5170::init_sensor(&driver, sensor.cs_pin);
+  TEST_ASSERT_EQUAL_MESSAGE(MagStatus::OK, status, status_name(status));
 }
 
 // Every read succeeds; prints the statistics as a record of the board
-static void test_read(const BOARD::Sensor &sensor) {
-  const Sensor<Revision> driver  = require_initialization(sensor);
-  const Samples          samples = read_samples(&driver, NUM_SAMPLES);
+static void mag_test_read(const MagSensor_Info &sensor) {
+  const MagSensor<MagRevision> driver  = mag_require_initialization(sensor);
+  const MagSamples             samples = mag_read_samples(&driver, NUM_SAMPLES);
 
   if (samples.count > 0) {
     char message[96];
@@ -229,21 +233,21 @@ static void test_read(const BOARD::Sensor &sensor) {
 }
 
 // A sample at either end of the code range may have been clipped
-static void test_not_saturated(const BOARD::Sensor &sensor) {
-  const Samples samples = require_samples(sensor);
+static void mag_test_not_saturated(const MagSensor_Info &sensor) {
+  const MagSamples samples = mag_require_samples(sensor);
 
   for (uint8_t axis = 0; axis < 3; ++axis) {
     char message[32];
     snprintf(message, sizeof(message), "%c saturated", AXIS_NAMES[axis]);
-    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].max < code_mT(0x7FFF, RANGE), message);
-    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].min > code_mT(0x8000, RANGE), message);
+    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].max < TMAG5170::code_mT(0x7FFF, MAG_RANGE), message);
+    TEST_ASSERT_TRUE_MESSAGE(samples.axis[axis].min > TMAG5170::code_mT(0x8000, MAG_RANGE), message);
   }
 }
 
 // If all samples have the same min and max, it is safe to assume that they are the same sample.
 // This is, of course, given that the noise is larger than 1 LSB (for the A2 we have 9.2 uT/LSB at 300 mT).
-static void test_readings_update(const BOARD::Sensor &sensor) {
-  const Samples samples = require_samples(sensor);
+static void mag_test_readings_update(const MagSensor_Info &sensor) {
+  const MagSamples samples = mag_require_samples(sensor);
 
   for (uint8_t axis = 0; axis < 3; ++axis) {
     char message[32];
@@ -257,7 +261,7 @@ static void test_readings_update(const BOARD::Sensor &sensor) {
 
 // Tests that when no current is sent through the solenoids, they should report within a tolerance of
 // zero amps (measuring 1.65 volts)
-static void test_zero_current(const BOARD::Current_Sensor &sensor) {
+static void curr_test_zero_current(const CurrentSensor_Info &sensor) {
   INA214::Sensor driver = {.shunt_ohm = BOARD::CURRENT_SHUNT_OHM, .reference_V = BOARD::CURRENT_REFERENCE_V};
   INA214::init_sensor(&driver, sensor.pin);
 
@@ -284,13 +288,13 @@ static void test_zero_current(const BOARD::Current_Sensor &sensor) {
 // Initialise every sensor (which writes ALERT_CONFIG = 0), so no sensor should hold ALERT low.
 // ALERT is only ever pulled low or released (open-drain), never driven high.
 static void test_alert_pulled_up(void) {
-  for (const BOARD::Sensor &sensor : BOARD::SENSORS) {
-    Sensor<Revision> driver = default_configuration();
+  for (const MagSensor_Info &sensor : BOARD::SENSORS) {
+    MagSensor<MagRevision> driver = mag_default_configuration();
     (void)TMAG5170::init_sensor(&driver, sensor.cs_pin); // failures are reported by test_init
-    const uint16_t alert_config = set_field(TMAG5170::SYSTEM_CONFIG::TRIGGER_MODE, TMAG5170::TriggerMode::ALERT);
-    const Status   status =
+    const uint16_t  alert_config = set_field(TMAG5170::SYSTEM_CONFIG::TRIGGER_MODE, TMAG5170::TriggerMode::ALERT);
+    const MagStatus status =
       TMAG5170::write_verify_register(driver.cs_pin, TMAG5170::SYSTEM_CONFIG::ADDRESS, alert_config);
-    TEST_ASSERT_EQUAL(Status::OK, status);
+    TEST_ASSERT_EQUAL(MagStatus::OK, status);
   }
 
   pinMode(BOARD::ALERT_PIN, OUTPUT_OPENDRAIN);
@@ -317,16 +321,16 @@ void setup() {
 
   RUN_TEST(test_alert_pulled_up);
 
-  for (const BOARD::Sensor &sensor : BOARD::SENSORS) {
-    test_sensor(test_cs_pulled_up, "test_cs_pulled_up", sensor, __LINE__);
-    test_sensor(test_init, "test_init", sensor, __LINE__);
-    test_sensor(test_read, "test_read", sensor, __LINE__);
-    test_sensor(test_not_saturated, "test_not_saturated", sensor, __LINE__);
-    test_sensor(test_readings_update, "test_readings_update", sensor, __LINE__);
+  for (const MagSensor_Info &sensor : BOARD::SENSORS) {
+    test_sensor(mag_test_cs_pulled_up, "mag_test_cs_pulled_up", sensor, __LINE__);
+    test_sensor(mag_test_init, "mag_test_init", sensor, __LINE__);
+    test_sensor(mag_test_read, "mag_test_read", sensor, __LINE__);
+    test_sensor(mag_test_not_saturated, "mag_test_not_saturated", sensor, __LINE__);
+    test_sensor(mag_test_readings_update, "mag_test_readings_update", sensor, __LINE__);
   }
 
-  for (const BOARD::Current_Sensor &sensor : BOARD::CURRENT_SENSORS) {
-    test_sensor(test_zero_current, "test_zero_current", sensor, __LINE__);
+  for (const CurrentSensor_Info &sensor : BOARD::CURRENT_SENSORS) {
+    test_sensor(curr_test_zero_current, "test_zero_current", sensor, __LINE__);
   }
 
   UNITY_END();
