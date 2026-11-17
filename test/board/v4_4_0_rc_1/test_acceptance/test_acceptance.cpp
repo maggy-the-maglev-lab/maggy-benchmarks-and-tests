@@ -228,20 +228,6 @@ static void test_read(const BOARD::Sensor &sensor) {
   TEST_ASSERT_EQUAL_UINT16_MESSAGE(0, samples.failed, message);
 }
 
-// Without magnet (x, y, z)
-// U14 mean [mT] -0.186 -0.165 -0.327, std [mT] 0.1744 0.1654 0.1020
-// U15 mean [mT] -0.413 -0.286 -0.469, std [mT] 0.1648 0.1653 0.1008
-// U16 mean [mT] -0.291 -0.188 -0.304, std [mT] 0.1690 0.1701 0.1056
-// U17 mean [mT] -0.317 -0.331 -0.415, std [mT] 0.1727 0.1680 0.0937
-// U18 mean [mT] -0.348 -0.283 -0.434, std [mT] 0.1732 0.1674 0.0945
-
-// With magnet
-// U14 mean [mT]  7.343.  -1.466 -44.544, std [mT] 0.1665 0.1689 0.0966
-// U15 mean [mT] -3.404   -1.367 -45.451, std [mT] 0.1646 0.1667 0.1015
-// U16 mean [mT] -14.014  -1.123 -42.297, std [mT] 0.1744 0.1640 0.0978
-// U17 mean [mT] -3.973    8.967 -44.164, std [mT] 0.1751 0.1740 0.1021
-// U18 mean [mT] -3.429  -12.091 -42.319, std [mT] 0.1603 0.1720 0.1030
-
 // A sample at either end of the code range may have been clipped
 static void test_not_saturated(const BOARD::Sensor &sensor) {
   const Samples samples = require_samples(sensor);
@@ -292,12 +278,6 @@ static void test_zero_current(const BOARD::Current_Sensor &sensor) {
 
   TEST_ASSERT_TRUE_MESSAGE(fabs(stats.mean) < ZERO_CURRENT_TOLERANCE_A, "current with the solenoid drivers off");
 }
-
-// U12 mean [mA] 6.2, std [mA] 0.83, min [mA] 2.1, max [mA] 8.6
-// U13 mean [mA] 5.7, std [mA] 1.06, min [mA] 4.3, max [mA] 8.6
-// U10 mean [mA] 6.3, std [mA] 0.76, min [mA] 4.3, max [mA] 10.7
-// U9  mean [mA] 6.3, std [mA] 0.60, min [mA] 4.3, max [mA] 8.6
-
 
 /* Board ---------------------------------------------------------------*/
 
