@@ -6,6 +6,7 @@
  */
 
 /* Includes ------------------------------------------------------------*/
+#include "INA214.h"
 #include "TMAG5170.h"
 #include "TMAG5170_Registers.h"
 #include "boards/board_v4_4_0_rc_1.h"
@@ -37,12 +38,15 @@ constexpr Range RANGE = Range::PM_300mT;
 // Time a pulled-down line is given to rise on its pull-up once released
 constexpr uint32_t PULL_UP_SETTLE_US = 100;
 
+// Largest mean current accepted as zero
+constexpr double ZERO_CURRENT_TOLERANCE_A = 0.01;
+
 static const char AXIS_NAMES[3] = {'X', 'Y', 'Z'};
 
 
 /* Helpers -------------------------------------------------------------*/
 
-struct AxisStats {
+struct Stats {
   double min;
   double max;
   double mean;
@@ -50,10 +54,10 @@ struct AxisStats {
 };
 
 struct Samples {
-  uint16_t  count;
-  uint16_t  failed;
-  Status    first_error;
-  AxisStats axis[3];
+  uint16_t count;
+  uint16_t failed;
+  Status   first_error;
+  Stats    axis[3];
 };
 
 static Sensor<Revision> default_configuration(void) {
@@ -86,7 +90,7 @@ static Samples read_samples(const Sensor<Revision> *driver, uint16_t count) {
   double  sum[3]    = {0.0, 0.0, 0.0};
   double  sum_sq[3] = {0.0, 0.0, 0.0};
 
-  for (AxisStats &a : samples.axis) {
+  for (Stats &a : samples.axis) {
     a = {INFINITY, -INFINITY, 0.0, 0.0};
   }
 
@@ -132,9 +136,31 @@ static Samples require_samples(const BOARD::Sensor &sensor) {
   return samples;
 }
 
-// Run one test against one sensor, named <name>_<reference designator>.
+// Read `count` samples of one current sensor
+static Stats read_currents(const INA214::Sensor *driver, uint16_t count) {
+  Stats  stats  = {INFINITY, -INFINITY, 0.0, 0.0};
+  double sum    = 0.0;
+  double sum_sq = 0.0;
+
+  for (uint16_t n = 0; n < count; ++n) {
+    delayMicroseconds(SAMPLE_PERIOD_US);
+    const double current = INA214::get_current_A(driver);
+
+    stats.min = fmin(stats.min, current);
+    stats.max = fmax(stats.max, current);
+    sum += current;
+    sum_sq += current * current;
+  }
+
+  stats.mean = sum / count;
+  stats.std  = sqrt(fmax(0.0, sum_sq / count - stats.mean * stats.mean));
+  return stats;
+}
+
+// Run one test against one sensor (magnetic or current), named <name>_<reference designator>.
 // Does what Unity's RUN_TEST does (UnityDefaultTestRun), but passes the sensor to the test.
-static void test_sensor(void (*test)(const BOARD::Sensor &), const char *name, const BOARD::Sensor &sensor, int line) {
+template <typename Part>
+static void test_sensor(void (*test)(const Part &), const char *name, const Part &sensor, int line) {
   char full_name[48];
   snprintf(full_name, sizeof(full_name), "%s_%s", name, sensor.ref);
 
@@ -240,6 +266,39 @@ static void test_readings_update(const BOARD::Sensor &sensor) {
   }
 }
 
+
+/* Current sensors -----------------------------------------------------*/
+
+// Tests that when no current is sent through the solenoids, they should report within a tolerance of
+// zero amps (measuring 1.65 volts)
+static void test_zero_current(const BOARD::Current_Sensor &sensor) {
+  INA214::Sensor driver = {.shunt_ohm = BOARD::CURRENT_SHUNT_OHM, .reference_V = BOARD::CURRENT_REFERENCE_V};
+  INA214::init_sensor(&driver, sensor.pin);
+
+  const Stats stats = read_currents(&driver, NUM_SAMPLES);
+
+  char message[96];
+  snprintf(
+    message,
+    sizeof(message),
+    "%s mean [mA] %.1f, std [mA] %.2f, min [mA] %.1f, max [mA] %.1f",
+    sensor.ref,
+    1e3 * stats.mean,
+    1e3 * stats.std,
+    1e3 * stats.min,
+    1e3 * stats.max
+  );
+  TEST_MESSAGE(message);
+
+  TEST_ASSERT_TRUE_MESSAGE(fabs(stats.mean) < ZERO_CURRENT_TOLERANCE_A, "current with the solenoid drivers off");
+}
+
+// U12 mean [mA] 6.2, std [mA] 0.83, min [mA] 2.1, max [mA] 8.6
+// U13 mean [mA] 5.7, std [mA] 1.06, min [mA] 4.3, max [mA] 8.6
+// U10 mean [mA] 6.3, std [mA] 0.76, min [mA] 4.3, max [mA] 10.7
+// U9  mean [mA] 6.3, std [mA] 0.60, min [mA] 4.3, max [mA] 8.6
+
+
 /* Board ---------------------------------------------------------------*/
 
 // Initialise every sensor (which writes ALERT_CONFIG = 0), so no sensor should hold ALERT low.
@@ -284,6 +343,10 @@ void setup() {
     test_sensor(test_read, "test_read", sensor, __LINE__);
     test_sensor(test_not_saturated, "test_not_saturated", sensor, __LINE__);
     test_sensor(test_readings_update, "test_readings_update", sensor, __LINE__);
+  }
+
+  for (const BOARD::Current_Sensor &sensor : BOARD::CURRENT_SENSORS) {
+    test_sensor(test_zero_current, "test_zero_current", sensor, __LINE__);
   }
 
   UNITY_END();
