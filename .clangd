@@ -24,6 +24,7 @@ CompileFlags:
   Add:
     - -Iinclude
     - -Ilib/drivers/TMAG5170
+    - -Ilib/drivers/INA214
     - -I/Users/theodor/.platformio/packages/framework-arduinoteensy/libraries/SPI
     - -I.pio/libdeps/board_v4_4_0_rc_1/Unity/src
     - -I.pio/build/board_v4_4_0_rc_1/unity_config
@@ -50,4 +51,5 @@ CompileFlags:
     - -std=gnu++17
     - -DUNITY_INCLUDE_DOUBLE
     - -I../../../../lib/drivers/TMAG5170
+    - -I../../../../lib/drivers/INA214
     - -I../../../../.pio/libdeps/native/Unity/src

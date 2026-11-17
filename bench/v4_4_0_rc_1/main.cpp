@@ -5,6 +5,7 @@
  */
 
 /* Includes ------------------------------------------------------------*/
+#include "INA214.h"
 #include "TMAG5170.h"
 #include "TMAG5170_Registers.h"
 #include "boards/board_v4_4_0_rc_1.h"
@@ -21,11 +22,13 @@ namespace BOARD = BOARD_V4_4_0_RC_1;
 
 /* Settings ------------------------------------------------------------*/
 
-using TMAG5170::Reading;
-using TMAG5170::Sensor;
-using TMAG5170::Status;
-using Revision = BOARD::Sensor_Revision;
-using Range    = Revision::Range;
+template <typename T> using MagSensor = TMAG5170::Sensor<T>;
+using MagReading                      = TMAG5170::Reading;
+using MagStatus                       = TMAG5170::Status;
+using MagTriggerMode                  = TMAG5170::TriggerMode;
+
+using MagRevision = BOARD::SensorRevision;
+using MagRange    = MagRevision::Range;
 
 // Version of the command and reply format in bench/README.md
 constexpr uint8_t PROTOCOL_VERSION = 1;
@@ -33,7 +36,7 @@ constexpr uint8_t PROTOCOL_VERSION = 1;
 // Longest command accepted [characters]
 constexpr size_t MAX_COMMAND_LENGTH = 63;
 
-constexpr Range                         RANGE     = Range::PM_75mT;
+constexpr MagRange                      RANGE     = MagRange::PM_75mT;
 constexpr TMAG5170::ConversionAveraging AVERAGING = TMAG5170::ConversionAveraging::X1;
 
 
@@ -42,20 +45,20 @@ constexpr TMAG5170::ConversionAveraging AVERAGING = TMAG5170::ConversionAveragin
 static double cycles_to_us(uint32_t cycles) { return cycles * 1e6 / F_CPU_ACTUAL; }
 
 // Initialise every sensor
-static bool init_all(Sensor<Revision> drivers[BOARD::NUM_SENSORS]) {
-  for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+static bool init_all(MagSensor<MagRevision> drivers[BOARD::NUM_MAG_SENSORS], MagTriggerMode trigger_mode) {
+  for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
     drivers[i] = {
       .magnetic_channels    = TMAG5170::MagneticChannels::XYZ,
       .x_range              = RANGE,
       .y_range              = RANGE,
       .z_range              = RANGE,
-      .trigger_mode         = TMAG5170::TriggerMode::SPI,
+      .trigger_mode         = trigger_mode,
       .conversion_averaging = AVERAGING,
       .operating_mode       = TMAG5170::OperatingMode::ACTIVE_TRIGGER,
     };
 
-    const Status status = TMAG5170::init_sensor(&drivers[i], BOARD::SENSORS[i].cs_pin);
-    if (status != Status::OK) {
+    const MagStatus status = TMAG5170::init_sensor(&drivers[i], BOARD::SENSORS[i].cs_pin);
+    if (status != MagStatus::OK) {
       Serial.printf("# error init %s: %s\n", BOARD::SENSORS[i].ref, TMAG5170::status_name(status));
       return false;
     }
@@ -82,9 +85,9 @@ constexpr uint16_t READ_TIME_ITERATIONS = 100;
 constexpr uint32_t READ_TIME_PAUSE_US = 200;
 
 struct Read_Time {
-  uint32_t start_cycles; // from the start of the run
-  uint32_t end_cycles;
-  Status   status;
+  uint32_t  start_cycles; // from the start of the run
+  uint32_t  end_cycles;
+  MagStatus status;
 };
 
 // Time of each sensor read: 3 SPI frames, their CRC checks and the conversion to mT. The sensors are read in
@@ -92,19 +95,19 @@ struct Read_Time {
 // Times are 32-bit cycle counts from the start of the run, so a run must be shorter than 2^32 cycles (about
 // 7 s at 600 MHz); this one takes about 0.3 s.
 static void bench_read_time(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
-  if (!init_all(drivers)) {
+  MagSensor<MagRevision> drivers[BOARD::NUM_MAG_SENSORS];
+  if (!init_all(drivers, MagTriggerMode::SPI)) {
     return;
   }
 
-  Read_Time      reads[READ_TIME_ITERATIONS][BOARD::NUM_SENSORS];
+  Read_Time      reads[READ_TIME_ITERATIONS][BOARD::NUM_MAG_SENSORS];
   const uint32_t run_start = ARM_DWT_CYCCNT;
 
   for (uint16_t n = 0; n < READ_TIME_ITERATIONS; ++n) {
     delayMicroseconds(READ_TIME_PAUSE_US);
 
-    for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
-      Reading reading;
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      MagReading reading;
       reads[n][i].start_cycles = ARM_DWT_CYCCNT - run_start;
       reads[n][i].status       = TMAG5170::get_magfield_mT(&drivers[i], &reading);
       reads[n][i].end_cycles   = ARM_DWT_CYCCNT - run_start;
@@ -119,7 +122,7 @@ static void bench_read_time(void) {
   Serial.println("# table reads");
   Serial.println("iteration,sensor,t_read_start_us,t_read_end_us,status");
   for (uint16_t n = 0; n < READ_TIME_ITERATIONS; ++n) {
-    for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
       Serial.printf(
         "%u,%s,%.3f,%.3f,%s\n",
         n,
