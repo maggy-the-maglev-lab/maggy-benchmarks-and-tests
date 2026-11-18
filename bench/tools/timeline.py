@@ -1,6 +1,8 @@
 """Draw the timeline of sample-timing runs.
 
-uv run bench/timeline.py <run_folder>...
+uv run bench/tools/timeline.py [<run_folder>...]
+
+Without run folders, draws the newest run of each sample_timing_* benchmark.
 """
 
 import argparse
@@ -10,7 +12,7 @@ import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
-from statistics import mean, median, stdev
+from statistics import mean, stdev
 from typing import Any
 
 from matplotlib import rc_context
@@ -22,6 +24,7 @@ from matplotlib.typing import RcKeyType
 
 BENCH = Path(__file__).resolve().parent.parent
 REPO = BENCH.parent
+RESULTS = REPO / "results"
 FIGURES = REPO / "figures"
 
 # SET_COUNT is a 3-bit counter
@@ -50,16 +53,24 @@ STYLE: dict[RcKeyType, Any] = {
 @dataclass
 class Conversion:
     """Computes a guess at the end-time for a conversion.
-    Polling for when a conversion finishes only gives resolution up to the time the polliing takes,
-    so the conversion could have finished any time between two polls. A simple estimate is the average
-    between the time of the last unfinished read and the time of the read reporting a finished conversion."""
+    Polling for when a conversion finishes only gives resolution up to the time the polling takes,
+    so the conversion could have finished any time between two polls. To compensate, the firmware starts polling a little
+    later for every timed conversion, which should give a more accurate measure of the time each iteration takes."""
 
-    running: float  # last poll that found it running
-    finished: float  # first poll that found it finished
+    running: list[float]  # last poll that found it running, one per timed conversion
+    finished: list[float]  # first poll that found it finished
 
     @property
     def duration(self) -> float:
-        return (self.running + self.finished) / 2
+        return mean(
+            (running + finished) / 2
+            for running, finished in zip(self.running, self.finished, strict=True)
+        )
+
+    @property
+    def bounds(self) -> tuple[float, float]:
+        """Latest poll that found it running, and earliest that found it finished"""
+        return max(self.running), min(self.finished)
 
 
 @dataclass
@@ -183,13 +194,25 @@ def load_run(folder: Path) -> Run:
         manifest["firmware"]["commit"],
         manifest["firmware"]["dirty"],
         1e6 / manifest["params"]["rate_hz"],
-        {
-            sensor: Conversion(median(running[sensor]), median(finished[sensor]))
-            for sensor in running
-        },
+        {sensor: Conversion(running[sensor], finished[sensor]) for sensor in running},
         magnetic,
         currents,
     )
+
+
+def newest_runs() -> list[Path]:
+    """Finds the newest run of each sample_timing_* benchmark"""
+    folders = sorted(
+        RESULTS.glob("*/*_sample_timing_*"), key=lambda folder: folder.name
+    )
+    if not folders:
+        sys.exit(f"{RESULTS.relative_to(REPO)}/ has no sample_timing_* runs")
+
+    newest: dict[str, Path] = {}
+    for folder in sorted(folders[-1].parent.glob("*_sample_timing_*")):
+        benchmark = folder.name.split("_", 1)[1].rsplit("_", 1)[0]
+        newest[benchmark] = folder
+    return list(newest.values())
 
 
 def source_period(reads: list[MagneticRead], n: int) -> int | None:
@@ -276,8 +299,13 @@ def summary(run: Run, samples: Samples) -> str:
     adc_reads = [
         read.end - read.start for reads in run.currents.values() for read in reads
     ]
-    running = min(conversion.running for conversion in run.conversions.values())
-    finished = max(conversion.finished for conversion in run.conversions.values())
+    durations = [conversion.duration for conversion in run.conversions.values()]
+    bounds = [
+        finished - running
+        for running, finished in (
+            conversion.bounds for conversion in run.conversions.values()
+        )
+    ]
     jitter = [bar.start.std for bar in samples.conversions.values()] + [
         instant.std
         for bar in (*samples.magnetic_reads.values(), *samples.current_reads.values())
@@ -290,10 +318,17 @@ def summary(run: Run, samples: Samples) -> str:
         f"{run.benchmark} on {run.board}, {run.commit[:7]} ({state})",
         f"  {run.folder.name}",
         f"  {run.periods} periods of {run.period_duration:.0f} us",
-        f"  conversion          ends {running:.1f} to {finished:.1f} us after its trigger",
-        f"  magnetic read       {mean(spi_reads):.1f} us per sensor",
-        f"  current read        {mean(adc_reads):.1f} us per sensor",
     ]
+    lines.append(
+        f"  conversion          ends {mean(durations):.1f} us after its trigger "
+        f"({min(durations):.1f} to {max(durations):.1f} us)"
+    )
+    lines.append(
+        f"  conversion end      found to within {max(bounds):.1f} us, between the "
+        "polls that found it running and finished"
+    )
+    lines.append(f"  magnetic read       {mean(spi_reads):.1f} us per sensor")
+    lines.append(f"  current read        {mean(adc_reads):.1f} us per sensor")
     lines.append(
         f"  field sample        {mean(ages):.0f} us old when read "
         f"({min(ages):.0f} to {max(ages):.0f} us)"
@@ -498,11 +533,14 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "runs", nargs="+", type=Path, help="folders of sample_timing_* runs"
+        "runs",
+        nargs="*",
+        type=Path,
+        help="folders of sample_timing_* runs. Uses the newest run of each if none are given",
     )
     args = parser.parse_args()
 
-    runs = [load_run(folder) for folder in args.runs]
+    runs = [load_run(folder) for folder in args.runs or newest_runs()]
     if len({run.benchmark for run in runs}) < len(runs):
         parser.error(
             "every run is drawn to figures/<timestamp>/<benchmark>/: "

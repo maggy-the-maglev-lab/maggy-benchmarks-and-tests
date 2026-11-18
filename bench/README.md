@@ -43,10 +43,12 @@ RAM while it measures and prints it afterwards, so printing does not disturb the
 Run the capture script with
 
 ```bash
-uv run bench/capture.py <benchmark_name>
+uv run bench/capture.py <benchmark_name>...
 ```
-
-Stored results have the following shape:
+or
+```bash
+uv run bench/capture.py read_time 'sample_timing_*'
+```
 
 | File | |
 |---|---|

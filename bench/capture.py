@@ -1,6 +1,7 @@
 """Capture results from a benchmark run.
 
-    uv run bench/capture.py <benchmark_name>
+    uv run bench/capture.py <benchmark_name>...
+    uv run bench/capture.py 'sample_timing_*'
 
 Talks to the firmware over USB serial, initiates benchmarks, and writes the results to a folder with:
   manifest.json  firmware, Teensy ID, run parameters, etc.
@@ -10,6 +11,7 @@ Talks to the firmware over USB serial, initiates benchmarks, and writes the resu
 
 import argparse
 import csv
+import fnmatch
 import json
 import re
 import string
@@ -38,6 +40,9 @@ TEENSY_VID = 0x16C0
 
 # Benchmark and table names, which become file names
 NAME = re.compile(r"[a-z0-9_]+")
+
+# Names with wildcards, to run every benchmark they match
+PATTERN = re.compile(r"[a-z0-9_*?]+")
 
 # Keys every `info` reply must have
 INFO_KEYS = ("protocol", "board", "env", "commit", "dirty")
@@ -215,6 +220,31 @@ def check_build(info: Reply, head: str, allow_dirty: bool) -> None:
         )
 
 
+def select_benchmarks(patterns: list[str], info: Reply) -> list[str]:
+    """Replace a pattern with matching benchmarks"""
+    available = info.info.get("benchmarks")
+    selected: list[str] = []
+    for pattern in patterns:
+        if NAME.fullmatch(pattern):
+            names = [pattern]
+        elif available is None:
+            sys.exit(
+                f"The firmware does not list its benchmarks, so {pattern!r} can't be matched. Name them in full."
+            )
+        else:
+            names = [
+                name
+                for name in available.split(",")
+                if fnmatch.fnmatchcase(name, pattern)
+            ]
+            if not names:
+                sys.exit(
+                    f"No benchmark matches {pattern!r}. The firmware has {available}."
+                )
+        selected += [name for name in names if name not in selected]
+    return selected
+
+
 @dataclass
 class Host:
     commit: str
@@ -320,7 +350,12 @@ def main() -> int:
         description=__doc__.split("\n\n")[0],
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("benchmark")
+    parser.add_argument(
+        "benchmarks",
+        nargs="+",
+        metavar="benchmark",
+        help="benchmarks to run, by name or by a pattern such as 'sample_timing_*'",
+    )
     parser.add_argument(
         "--port",
         help="serial device of the Teensy (defaults to the only Teensy connected)",
@@ -338,8 +373,11 @@ def main() -> int:
     )
     args = parser.parse_args()
 
-    if not NAME.fullmatch(args.benchmark):
-        parser.error("benchmark names are lowercase letters, digits and _")
+    for pattern in args.benchmarks:
+        if not PATTERN.fullmatch(pattern):
+            parser.error(
+                "benchmark names are lowercase letters, digits and _. Patterns also accept * and ?"
+            )
 
     head = git("rev-parse", "HEAD")
     host = Host(
@@ -354,23 +392,26 @@ def main() -> int:
             info = command(serial, "info", args.timeout)
             check_build(info, head, args.allow_dirty)
 
-            print(f"Running {args.benchmark} on {info.info['board']} ({teensy.port})")
-            captured = datetime.now(UTC)
-            run = command(serial, f"run {args.benchmark}", args.timeout)
+            for benchmark in select_benchmarks(args.benchmarks, info):
+                print(f"Running {benchmark} on {info.info['board']} ({teensy.port})")
+                captured = datetime.now(UTC)
+                run = command(serial, f"run {benchmark}", args.timeout)
+                if run.error is not None:
+                    sys.exit(f"The benchmark failed: {run.error}")
+
+                folder = save_run(benchmark, captured, info, run, teensy, host)
+                rows = sum(len(table.rows) for table in run.tables.values())
+                print(
+                    f"Saved {rows} rows in {len(run.tables)} table(s) to {folder.relative_to(REPO)}/"
+                )
+                print(
+                    f"Add notes on the run to {(folder / 'report.md').relative_to(REPO)}"
+                )
     except SerialException as error:
         sys.exit(f"Can't use {teensy.port}: {error}. Is a serial monitor open?")
     except (ProtocolError, TimeoutError) as error:
         sys.exit(f"Unreadable reply from the firmware: {error}")
 
-    if run.error is not None:
-        sys.exit(f"The benchmark failed: {run.error}")
-
-    folder = save_run(args.benchmark, captured, info, run, teensy, host)
-    rows = sum(len(table.rows) for table in run.tables.values())
-    print(
-        f"Saved {rows} rows in {len(run.tables)} table(s) to {folder.relative_to(REPO)}/"
-    )
-    print(f"Add notes on the run to {(folder / 'report.md').relative_to(REPO)}")
     return 0
 
 

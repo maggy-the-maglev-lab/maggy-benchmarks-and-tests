@@ -206,15 +206,21 @@ static MagStatus read_set_count(const MagSensor<MagRevision> *driver, uint8_t *s
 
 // Estimate the time for one conversion by polling until the `SET_COUNT` has changed.
 // Note that the conversion finishes somewhere between the last two polls, which are one SPI frame (about 5 us) apart.
-// Returns false if a frame fails, or no conversion finishes within a reasonable amount of time.
-static bool time_conversion(const MagSensor<MagRevision> *driver, Sampling sampling, Conversion_Time *time) {
+// An attempt at compensating for this is implemented, by offsetting the polling by a fraction of a us for each
+// iteration. Returns false if a frame fails, or no conversion finishes within a reasonable amount of time.
+static bool
+time_conversion(const MagSensor<MagRevision> *driver, Sampling sampling, uint16_t iteration, Conversion_Time *time) {
   uint8_t before;
 
   // Ensure that any previous conversion has completed
   delayMicroseconds(CONVERSION_MAX_TIME);
+
+  // Read `SET_COUNT`, and calculate time required for a single poll
+  const uint32_t poll_start = ARM_DWT_CYCCNT;
   if (read_set_count(driver, &before) != MagStatus::OK) {
     return false;
   }
+  const uint32_t poll_cycles = ARM_DWT_CYCCNT - poll_start;
 
   // Start a new conversion
   if (sampling == Sampling::SPI_TRIGGER) {
@@ -225,8 +231,13 @@ static bool time_conversion(const MagSensor<MagRevision> *driver, Sampling sampl
   } else {
     TMAG5170::trigger_alert(BOARD::ALERT_PIN);
   }
-  const uint32_t trigger = ARM_DWT_CYCCNT;
-  const uint32_t timeout = us_to_cycles(CONVERSION_MAX_TIME);
+  const uint32_t trigger    = ARM_DWT_CYCCNT;
+  const uint32_t timeout    = us_to_cycles(CONVERSION_MAX_TIME);
+  const uint32_t first_poll = poll_cycles * iteration / CONVERSION_ITERATIONS;
+
+  // Start polling a little later every iteration
+  while (ARM_DWT_CYCCNT - trigger < first_poll) {
+  }
 
   // Timing sequence
   uint32_t running = 0;
@@ -288,7 +299,7 @@ static void bench_sample_timing(Sampling sampling) {
   Conversion_Time conversions[CONVERSION_ITERATIONS][BOARD::NUM_MAG_SENSORS];
   for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
     for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
-      if (!time_conversion(&drivers[i], sampling, &conversions[n][i])) {
+      if (!time_conversion(&drivers[i], sampling, n, &conversions[n][i])) {
         Serial.printf("# error %s: no conversion timed within %lu us\n", BOARD::SENSORS[i].ref, CONVERSION_MAX_TIME);
         return;
       }
@@ -446,6 +457,14 @@ static void command_info(void) {
   Serial.printf("# info commit=%s\n", BENCH_COMMIT);
   Serial.printf("# info dirty=%s\n", BENCH_DIRTY ? "true" : "false");
   Serial.printf("# info cpu_hz=%lu\n", F_CPU_ACTUAL);
+
+  const char *separator = "";
+  Serial.print("# info benchmarks=");
+  for (const Benchmark &benchmark : BENCHMARKS) {
+    Serial.printf("%s%s", separator, benchmark.name);
+    separator = ",";
+  }
+  Serial.println();
   Serial.println("# done");
 }
 
