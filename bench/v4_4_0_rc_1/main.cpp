@@ -44,6 +44,8 @@ constexpr TMAG5170::ConversionAveraging AVERAGING = TMAG5170::ConversionAveragin
 
 static double cycles_to_us(uint32_t cycles) { return cycles * 1e6 / F_CPU_ACTUAL; }
 
+static uint32_t us_to_cycles(uint32_t us) { return (uint32_t)((uint64_t)us * F_CPU_ACTUAL / 1'000'000); }
+
 // Initialise every sensor
 static bool init_all(MagSensor<MagRevision> drivers[BOARD::NUM_MAG_SENSORS], MagTriggerMode trigger_mode) {
   for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
@@ -64,6 +66,14 @@ static bool init_all(MagSensor<MagRevision> drivers[BOARD::NUM_MAG_SENSORS], Mag
     }
   }
   return true;
+}
+
+// Initialise every current sensor
+static void init_currents(INA214::Sensor drivers[BOARD::NUM_SOLENOIDS]) {
+  for (uint8_t i = 0; i < BOARD::NUM_SOLENOIDS; ++i) {
+    drivers[i] = {.shunt_ohm = BOARD::CURRENT_SHUNT_OHM, .reference_V = BOARD::CURRENT_REFERENCE_V};
+    INA214::init_sensor(&drivers[i], BOARD::CURRENT_SENSORS[i].pin);
+  }
 }
 
 // Common settings shared by each benchmark
@@ -137,13 +147,293 @@ static void bench_read_time(void) {
   Serial.println("# done");
 }
 
+// How the magnetic sensors are sampled in every period of the control loop
+enum class Sampling : uint8_t {
+  SPI_TRIGGER,            // Read every sensor. Each read starts the next conversion of the sensor it reads
+  ALERT_TRIGGER,          // Read every sensor, then start the next conversion of them all with one ALERT pulse
+  BLOCKING_ALERT_TRIGGER, // Start a conversion of them all with one ALERT pulse, wait for it, then read every sensor
+  BLOCKING_ALERT_TRIGGER_CURRENTS_FIRST, // As BLOCKING_ALERT_TRIGGER, but read the currents during the conversion
+};
+
+constexpr uint32_t LOOP_RATE_HZ             = 2500;
+constexpr uint16_t SAMPLE_TIMING_ITERATIONS = 100;
+
+// How many iterations to use the estimate the conversion time
+// This should be done before running the actual sample timing
+constexpr uint16_t CONVERSION_ITERATIONS = 20;
+
+// How much of an extra buffer to add to conversion timing blocking waits
+constexpr uint32_t CONVERSION_MARGIN_US = 2;
+
+// A ceiling on how long a conversion should take
+constexpr uint32_t CONVERSION_MAX_TIME = 1000;
+
+// Note that cycle counts may wrap!
+// The Teensy cycle counter is 32 bit, and at 600 MHz it will overflow after 7.15s
+
+struct Conversion_Time {
+  uint32_t running_cycles;  // Cycle count for the last poll that found the conversion running
+                            // relative to the cycle count when the conversion was triggered
+  uint32_t finished_cycles; // Cycle count for the first poll that found the conversion finished
+                            // relative to the cycle count when the conversion was triggered
+};
+
+struct Magnetic_Read {
+  uint32_t  start_cycles;   // Cycle count when the SPI read was started
+  uint32_t  end_cycles;     // Cycle count when the SPI read finished
+  uint32_t  trigger_cycles; // Cycle count when the ALERT trigger was issued, in the same period as start/end
+  uint8_t   set_count;      // SET_COUNT returned by the SPI read
+  MagStatus status;
+};
+
+struct Current_Read {
+  uint32_t start_cycles; // Cycle count when the SPI reading was started
+  uint32_t end_cycles;   // Cycle count when the SPI reading was completed
+  double   current_A;
+};
+
+// Read the `SET_COUNT` for the last conversion the sensor has finished
+static MagStatus read_set_count(const MagSensor<MagRevision> *driver, uint8_t *set_count) {
+  uint16_t        conv_status;
+  const MagStatus status =
+    TMAG5170::read_register(driver->cs_pin, TMAG5170::CONV_STATUS::ADDRESS, &conv_status, TMAG5170_CMD_NONE);
+
+  if (status == MagStatus::OK) {
+    *set_count = (uint8_t)TMAG5170::get_field(TMAG5170::CONV_STATUS::SET_COUNT, conv_status);
+  }
+  return status;
+}
+
+// Estimate the time for one conversion by polling until the `SET_COUNT` has changed.
+// Note that the conversion finishes somewhere between the last two polls, which are one SPI frame (about 5 us) apart.
+// Returns false if a frame fails, or no conversion finishes within a reasonable amount of time.
+static bool time_conversion(const MagSensor<MagRevision> *driver, Sampling sampling, Conversion_Time *time) {
+  uint8_t before;
+
+  // Ensure that any previous conversion has completed
+  delayMicroseconds(CONVERSION_MAX_TIME);
+  if (read_set_count(driver, &before) != MagStatus::OK) {
+    return false;
+  }
+
+  // Start a new conversion
+  if (sampling == Sampling::SPI_TRIGGER) {
+    MagReading reading;
+    if (TMAG5170::get_magfield_mT(driver, &reading) != MagStatus::OK) {
+      return false;
+    }
+  } else {
+    TMAG5170::trigger_alert(BOARD::ALERT_PIN);
+  }
+  const uint32_t trigger = ARM_DWT_CYCCNT;
+  const uint32_t timeout = us_to_cycles(CONVERSION_MAX_TIME);
+
+  // Timing sequence
+  uint32_t running = 0;
+  uint32_t poll;
+  do {
+    uint8_t set_count;
+
+    poll = ARM_DWT_CYCCNT - trigger;
+    if (read_set_count(driver, &set_count) != MagStatus::OK) {
+      return false;
+    }
+    if (set_count != before) {
+      *time = {running, poll};
+      return true;
+    }
+    running = poll;
+  } while (poll < timeout);
+
+  return false;
+}
+
+// Read every current sensor, and record when each read started and ended
+static void read_currents(
+  const INA214::Sensor drivers[BOARD::NUM_SOLENOIDS],
+  Current_Read         reads[BOARD::NUM_SOLENOIDS],
+  uint32_t             run_start
+) {
+  for (uint8_t i = 0; i < BOARD::NUM_SOLENOIDS; ++i) {
+    reads[i].start_cycles = ARM_DWT_CYCCNT - run_start;
+    reads[i].current_A    = INA214::get_current_A(&drivers[i]);
+    reads[i].end_cycles   = ARM_DWT_CYCCNT - run_start;
+  }
+}
+
+// Benchmark recording the relative timing of magnetic fields and currents, each period in a loop.
+// Records when each read started and ended and when the conversions were triggered.
+// The solenoid drivers are left alone.
+// Note that the timings for the conversions are inferred based on an initial calibration rather than timed each
+// iteration ran, as polling for its end would keep the bus busy while the currents are read. Times are 32-bit cycle
+// counts from the start of the first period.
+// Period n starts n / LOOP_RATE_HZ later.
+static void bench_sample_timing(Sampling sampling) {
+  const MagTriggerMode trigger_mode   = sampling == Sampling::SPI_TRIGGER ? MagTriggerMode::SPI : MagTriggerMode::ALERT;
+  const bool           currents_first = sampling == Sampling::BLOCKING_ALERT_TRIGGER_CURRENTS_FIRST;
+  const bool           blocking       = sampling == Sampling::BLOCKING_ALERT_TRIGGER || currents_first;
+
+  MagSensor<MagRevision> drivers[BOARD::NUM_MAG_SENSORS];
+  if (!init_all(drivers, trigger_mode)) {
+    return;
+  }
+  if (trigger_mode == MagTriggerMode::ALERT) {
+    TMAG5170::init_alert(BOARD::ALERT_PIN);
+  }
+
+  INA214::Sensor current_drivers[BOARD::NUM_SOLENOIDS];
+  init_currents(current_drivers);
+
+  // Estimate the longest conversion time
+  Conversion_Time conversions[CONVERSION_ITERATIONS][BOARD::NUM_MAG_SENSORS];
+  for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      if (!time_conversion(&drivers[i], sampling, &conversions[n][i])) {
+        Serial.printf("# error %s: no conversion timed within %lu us\n", BOARD::SENSORS[i].ref, CONVERSION_MAX_TIME);
+        return;
+      }
+    }
+  }
+  uint32_t longest_cycles = 0;
+  for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      longest_cycles = max(longest_cycles, conversions[n][i].finished_cycles);
+    }
+  }
+
+  Magnetic_Read  magnetic[SAMPLE_TIMING_ITERATIONS][BOARD::NUM_MAG_SENSORS];
+  Current_Read   currents[SAMPLE_TIMING_ITERATIONS][BOARD::NUM_SOLENOIDS];
+  const uint32_t period_cycles = F_CPU_ACTUAL / LOOP_RATE_HZ;
+  const uint32_t wait_cycles   = longest_cycles + us_to_cycles(CONVERSION_MARGIN_US);
+  const uint32_t run_start     = ARM_DWT_CYCCNT + period_cycles;
+
+  for (uint16_t n = 0; n < SAMPLE_TIMING_ITERATIONS; ++n) {
+    // Busy-wait for the start of the period.
+    // Differences of cycle counts stay correct when the 32-bit counter wraps
+    const uint32_t period_start = run_start + n * period_cycles;
+    while ((int32_t)(ARM_DWT_CYCCNT - period_start) < 0) {
+    }
+
+    // Trigger ALERT and record the time the pulse finishes
+    uint32_t alert = 0; // end of the ALERT pulse
+    if (blocking) {
+      TMAG5170::trigger_alert(BOARD::ALERT_PIN);
+      alert = ARM_DWT_CYCCNT;
+      if (currents_first) {
+        read_currents(current_drivers, currents[n], run_start);
+      }
+      while (ARM_DWT_CYCCNT - alert < wait_cycles) {
+      }
+    }
+
+    // Read magnetic sensors and record the time they finish
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      MagReading reading          = {};
+      magnetic[n][i].start_cycles = ARM_DWT_CYCCNT - run_start;
+      magnetic[n][i].status       = TMAG5170::get_magfield_mT(&drivers[i], &reading);
+      magnetic[n][i].end_cycles   = ARM_DWT_CYCCNT - run_start;
+      magnetic[n][i].set_count    = reading.set_count;
+    }
+
+    // In ALERT_TRIGGER sampling mode, pulse the ALERT line immediately after reading the magnetic sensors
+    if (sampling == Sampling::ALERT_TRIGGER) {
+      TMAG5170::trigger_alert(BOARD::ALERT_PIN);
+      alert = ARM_DWT_CYCCNT;
+    }
+
+    // Read and record times for current sampling (except in modes which require current sampling to happen before field
+    // readout)
+    if (!currents_first) {
+      read_currents(current_drivers, currents[n], run_start);
+    }
+
+    // Record the times at which the conversion was started.
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      magnetic[n][i].trigger_cycles = sampling == Sampling::SPI_TRIGGER ? magnetic[n][i].end_cycles : alert - run_start;
+    }
+  }
+
+  // Output results over serial
+  Serial.printf("# param iterations=%u\n", SAMPLE_TIMING_ITERATIONS);
+  Serial.printf("# param rate_hz=%lu\n", LOOP_RATE_HZ);
+  Serial.printf("# param trigger=%s\n", trigger_mode == MagTriggerMode::SPI ? "spi" : "alert");
+  if (blocking) {
+    Serial.printf("# param conversion_margin_us=%lu\n", CONVERSION_MARGIN_US);
+    Serial.printf("# param conversion_wait_us=%.3f\n", cycles_to_us(wait_cycles));
+  }
+  print_sensor_params();
+  Serial.printf("# param adc_resolution_bits=%u\n", INA214::ADC_RESOLUTION_BITS);
+  Serial.printf("# param adc_averaging=%u\n", INA214::ADC_AVERAGING);
+
+  Serial.println("# table conversions");
+  Serial.println("iteration,sensor,t_running_us,t_finished_us");
+  for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      Serial.printf(
+        "%u,%s,%.3f,%.3f\n",
+        n,
+        BOARD::SENSORS[i].ref,
+        cycles_to_us(conversions[n][i].running_cycles),
+        cycles_to_us(conversions[n][i].finished_cycles)
+      );
+    }
+  }
+  Serial.println("# end");
+
+  Serial.println("# table magnetic");
+  Serial.println("iteration,sensor,t_read_start_us,t_read_end_us,t_trigger_us,set_count,status");
+  for (uint16_t n = 0; n < SAMPLE_TIMING_ITERATIONS; ++n) {
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
+      Serial.printf(
+        "%u,%s,%.3f,%.3f,%.3f,%u,%s\n",
+        n,
+        BOARD::SENSORS[i].ref,
+        cycles_to_us(magnetic[n][i].start_cycles),
+        cycles_to_us(magnetic[n][i].end_cycles),
+        cycles_to_us(magnetic[n][i].trigger_cycles),
+        magnetic[n][i].set_count,
+        TMAG5170::status_name(magnetic[n][i].status)
+      );
+    }
+  }
+  Serial.println("# end");
+
+  Serial.println("# table currents");
+  Serial.println("iteration,sensor,t_read_start_us,t_read_end_us,current_A");
+  for (uint16_t n = 0; n < SAMPLE_TIMING_ITERATIONS; ++n) {
+    for (uint8_t i = 0; i < BOARD::NUM_SOLENOIDS; ++i) {
+      Serial.printf(
+        "%u,%s,%.3f,%.3f,%.4f\n",
+        n,
+        BOARD::CURRENT_SENSORS[i].ref,
+        cycles_to_us(currents[n][i].start_cycles),
+        cycles_to_us(currents[n][i].end_cycles),
+        currents[n][i].current_A
+      );
+    }
+  }
+  Serial.println("# end");
+  Serial.println("# done");
+}
+
+static void bench_sample_timing_spi(void) { bench_sample_timing(Sampling::SPI_TRIGGER); }
+static void bench_sample_timing_alert(void) { bench_sample_timing(Sampling::ALERT_TRIGGER); }
+static void bench_sample_timing_blocking(void) { bench_sample_timing(Sampling::BLOCKING_ALERT_TRIGGER); }
+static void bench_sample_timing_blocking_currents_first(void) {
+  bench_sample_timing(Sampling::BLOCKING_ALERT_TRIGGER_CURRENTS_FIRST);
+}
+
 struct Benchmark {
   const char *name;
   void (*run)(void);
 };
 
 constexpr Benchmark BENCHMARKS[] = {
-  {"read_time", bench_read_time},
+  {"read_time",                             bench_read_time                            },
+  {"sample_timing_spi",                     bench_sample_timing_spi                    },
+  {"sample_timing_alert",                   bench_sample_timing_alert                  },
+  {"sample_timing_blocking",                bench_sample_timing_blocking               },
+  {"sample_timing_blocking_currents_first", bench_sample_timing_blocking_currents_first},
 };
 
 
