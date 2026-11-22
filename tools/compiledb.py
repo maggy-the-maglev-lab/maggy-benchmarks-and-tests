@@ -18,6 +18,7 @@ SOURCES = {
     "src/**/*.cpp": "board_v4_4_0_rc_1",
     "lib/drivers/**/*.cpp": "board_v4_4_0_rc_1",
     "test/board/v4_4_0_rc_1/**/*.cpp": "board_v4_4_0_rc_1",
+    "test/board/v4_1_to_4_3/**/*.cpp": "board_v4_2_TLI493D",
     "bench/v4_4_0_rc_1/**/*.cpp": "bench_v4_4_0_rc_1",
     "test/driver/native/**/*.cpp": "native",
 }
