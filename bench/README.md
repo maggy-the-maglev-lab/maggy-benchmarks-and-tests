@@ -5,11 +5,15 @@ These benchmark programs are designed with two purposes in mind:
 2) Produce data to compare between runs, settings and board revisions.
 
 
-Each board has its own benchmark firmware in `bench/<board>/`, built by the environment `bench_<board>`:
+Benchmarking firmware lies in `bench/<board>/`, built by the environment `bench_<board>`. Some boards may share benchmarking firmware if their setup is similar enough. Building and uploading one of these environments can be done in one of two ways:
+1) Through a PlatformIO command line (PIO sidebar tab > Quick Access > Miscellaneous > New Terminal), you may run either of the following benchmarks:
 
 ```bash
     pio run -e bench_v4_4_0_rc_1 -t upload
+    pio run -e bench_v4_1_TLV493D_mux_bypassed -t upload
 ```
+
+2) By clicking through the PlatformIO menu (PIO sidebar tab > Project Tasks), you can select the relevant environment and click upload or upload and monitor (both of which will also build the project first) to flash the Teensy.
 
 ## Traceability
 

@@ -27,8 +27,8 @@ REPO = BENCH.parent
 RESULTS = REPO / "results"
 FIGURES = REPO / "figures"
 
-# SET_COUNT is a 3-bit counter
-SET_COUNTS = 1 << 3
+# SET_COUNT of the TMAG5170 is a 3-bit counter, and FRM of the TLV493D a 2-bit one
+COUNTERS = {"set_count": 1 << 3, "frame_count": 1 << 2}
 
 # Colours
 CONVERSION = "#2a78d6"
@@ -78,7 +78,7 @@ class MagneticRead:
     start: float  # [us] from the start of the first period
     end: float
     trigger: float  # start of the conversion triggered in the same period
-    set_count: int
+    count: int  # SET_COUNT or FRM of the conversion that was read
     ok: bool
 
 
@@ -95,6 +95,8 @@ class Run:
     board: str
     commit: str
     dirty: bool
+    bus: str  # of the magnetic sensors, SPI or I2C
+    counts: int  # values the counter of the conversions takes
     period_duration: float  # [us]
     conversions: dict[str, Conversion]  # by sensor
     magnetic: dict[str, list[MagneticRead]]  # by sensor, one read per period
@@ -169,14 +171,16 @@ def load_run(folder: Path) -> Run:
         running.setdefault(row["sensor"], []).append(float(row["t_running_us"]))
         finished.setdefault(row["sensor"], []).append(float(row["t_finished_us"]))
 
+    rows = read_table(folder, "magnetic")
+    counter = "frame_count" if "frame_count" in rows[0] else "set_count"
     magnetic: dict[str, list[MagneticRead]] = {}
-    for row in read_table(folder, "magnetic"):
+    for row in rows:
         magnetic.setdefault(row["sensor"], []).append(
             MagneticRead(
                 float(row["t_read_start_us"]),
                 float(row["t_read_end_us"]),
                 float(row["t_trigger_us"]),
-                int(row["set_count"]),
+                int(row[counter]),
                 row["status"] == "OK",
             )
         )
@@ -193,6 +197,8 @@ def load_run(folder: Path) -> Run:
         manifest["firmware"]["board"],
         manifest["firmware"]["commit"],
         manifest["firmware"]["dirty"],
+        "I2C" if "i2c_clock_hz" in manifest["params"] else "SPI",
+        COUNTERS[counter],
         1e6 / manifest["params"]["rate_hz"],
         {sensor: Conversion(running[sensor], finished[sensor]) for sensor in running},
         magnetic,
@@ -285,10 +291,10 @@ def summary(run: Run, samples: Samples) -> str:
                 ages.append(read.end - middle)
 
             if n > 0 and reads[n - 1].ok:
-                sets = (read.set_count - reads[n - 1].set_count) % SET_COUNTS
-                if sets == 0:
+                steps = (read.count - reads[n - 1].count) % run.counts
+                if steps == 0:
                     stale += 1
-                elif sets == 1:
+                elif steps == 1:
                     fresh += 1
                 else:
                     skipped += 1
@@ -409,7 +415,7 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
             magnetic_rows,
             magnetic_reads,
             SPI_READ,
-            "SPI read of another period",
+            f"{run.bus} read of another period",
             (-period, period),
             FADED,
         )
@@ -435,7 +441,9 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
             label="Result waiting in the sensor",
             zorder=2,
         )
-        spi_bars = draw_bars(axes, magnetic_rows, magnetic_reads, SPI_READ, "SPI read")
+        spi_bars = draw_bars(
+            axes, magnetic_rows, magnetic_reads, SPI_READ, f"{run.bus} read"
+        )
         adc_bars = draw_bars(
             axes, current_rows, current_reads, ADC_READ, "ADC read: current sampled"
         )

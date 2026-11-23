@@ -20,6 +20,7 @@ SOURCES = {
     "test/board/v4_4_0_rc_1/**/*.cpp": "board_v4_4_0_rc_1",
     "test/board/v4_1_to_4_3/**/*.cpp": "board_v4_2_TLI493D",
     "bench/v4_4_0_rc_1/**/*.cpp": "bench_v4_4_0_rc_1",
+    "bench/v4_1_to_4_3/**/*.cpp": "bench_v4_1_TLV493D_mux_bypassed",
     "test/driver/native/**/*.cpp": "native",
 }
 

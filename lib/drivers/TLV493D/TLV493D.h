@@ -49,7 +49,8 @@ enum class TemperatureMeasurement : uint8_t {
 
 // I2C port and clock.
 #define TLV493D_I2C_PORT Wire
-constexpr uint32_t I2C_CLOCK_HZ = 1'000'000;
+constexpr uint32_t I2C_CLOCK_HZ = 400'000;
+// constexpr uint32_t I2C_CLOCK_HZ = 1'000'000;
 
 // 7-bit I2C address
 constexpr uint8_t ADDRESS = 0x5E;
