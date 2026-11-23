@@ -94,7 +94,7 @@ constexpr uint16_t READ_TIME_ITERATIONS = 100;
 // may return MIXED_CONVERSIONS.
 constexpr uint32_t READ_TIME_PAUSE_US = 200;
 
-struct Read_Time {
+struct ReadTime {
   uint32_t  start_cycles; // from the start of the run
   uint32_t  end_cycles;
   MagStatus status;
@@ -110,7 +110,7 @@ static void bench_read_time(void) {
     return;
   }
 
-  Read_Time      reads[READ_TIME_ITERATIONS][BOARD::NUM_MAG_SENSORS];
+  ReadTime       reads[READ_TIME_ITERATIONS][BOARD::NUM_MAG_SENSORS];
   const uint32_t run_start = ARM_DWT_CYCCNT;
 
   for (uint16_t n = 0; n < READ_TIME_ITERATIONS; ++n) {
@@ -171,14 +171,14 @@ constexpr uint32_t CONVERSION_MAX_TIME = 1000;
 // Note that cycle counts may wrap!
 // The Teensy cycle counter is 32 bit, and at 600 MHz it will overflow after 7.15s
 
-struct Conversion_Time {
+struct ConversionTime {
   uint32_t running_cycles;  // Cycle count for the last poll that found the conversion running
                             // relative to the cycle count when the conversion was triggered
   uint32_t finished_cycles; // Cycle count for the first poll that found the conversion finished
                             // relative to the cycle count when the conversion was triggered
 };
 
-struct Magnetic_Read {
+struct MagneticRead {
   uint32_t  start_cycles;   // Cycle count when the SPI read was started
   uint32_t  end_cycles;     // Cycle count when the SPI read finished
   uint32_t  trigger_cycles; // Cycle count when the ALERT trigger was issued, in the same period as start/end
@@ -186,7 +186,7 @@ struct Magnetic_Read {
   MagStatus status;
 };
 
-struct Current_Read {
+struct CurrentRead {
   uint32_t start_cycles; // Cycle count when the SPI reading was started
   uint32_t end_cycles;   // Cycle count when the SPI reading was completed
   double   current_A;
@@ -209,7 +209,7 @@ static MagStatus read_set_count(const MagSensor<MagRevision> *driver, uint8_t *s
 // An attempt at compensating for this is implemented, by offsetting the polling by a fraction of a us for each
 // iteration. Returns false if a frame fails, or no conversion finishes within a reasonable amount of time.
 static bool
-time_conversion(const MagSensor<MagRevision> *driver, Sampling sampling, uint16_t iteration, Conversion_Time *time) {
+time_conversion(const MagSensor<MagRevision> *driver, Sampling sampling, uint16_t iteration, ConversionTime *time) {
   uint8_t before;
 
   // Ensure that any previous conversion has completed
@@ -262,7 +262,7 @@ time_conversion(const MagSensor<MagRevision> *driver, Sampling sampling, uint16_
 // Read every current sensor, and record when each read started and ended
 static void read_currents(
   const INA214::Sensor drivers[BOARD::NUM_SOLENOIDS],
-  Current_Read         reads[BOARD::NUM_SOLENOIDS],
+  CurrentRead          reads[BOARD::NUM_SOLENOIDS],
   uint32_t             run_start
 ) {
   for (uint8_t i = 0; i < BOARD::NUM_SOLENOIDS; ++i) {
@@ -296,7 +296,7 @@ static void bench_sample_timing(Sampling sampling) {
   init_currents(current_drivers);
 
   // Estimate the longest conversion time
-  Conversion_Time conversions[CONVERSION_ITERATIONS][BOARD::NUM_MAG_SENSORS];
+  ConversionTime conversions[CONVERSION_ITERATIONS][BOARD::NUM_MAG_SENSORS];
   for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
     for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
       if (!time_conversion(&drivers[i], sampling, n, &conversions[n][i])) {
@@ -312,8 +312,8 @@ static void bench_sample_timing(Sampling sampling) {
     }
   }
 
-  Magnetic_Read  magnetic[SAMPLE_TIMING_ITERATIONS][BOARD::NUM_MAG_SENSORS];
-  Current_Read   currents[SAMPLE_TIMING_ITERATIONS][BOARD::NUM_SOLENOIDS];
+  MagneticRead   magnetic[SAMPLE_TIMING_ITERATIONS][BOARD::NUM_MAG_SENSORS];
+  CurrentRead    currents[SAMPLE_TIMING_ITERATIONS][BOARD::NUM_SOLENOIDS];
   const uint32_t period_cycles = F_CPU_ACTUAL / LOOP_RATE_HZ;
   const uint32_t wait_cycles   = longest_cycles + us_to_cycles(CONVERSION_MARGIN_US);
   const uint32_t run_start     = ARM_DWT_CYCCNT + period_cycles;
