@@ -211,8 +211,8 @@ static MagStatus read_frame_count(uint8_t *frame_count) {
 
 // Estimate the time for one measurement by polling until FRM has changed.
 // FRM is the last byte of a poll, so each poll is timed by when it ends. The measurement finishes somewhere between
-// the last two polls, which are one read of 4 bytes (about 50 us) apart.
-// Returns false if a read fails, or no measurement finishes within a reasonable amount of time.
+// the last two polls, which are one read of 4 bytes (about 50 us with a 1 MHz clock, or 117 us with a 400 kHz clock)
+// apart. Returns false if a read fails, or no measurement finishes within a reasonable amount of time.
 static bool time_conversion(uint16_t iteration, ConversionTime *time) {
   uint8_t before;
 
