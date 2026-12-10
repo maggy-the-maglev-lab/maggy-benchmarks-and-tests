@@ -27,7 +27,7 @@ using TMAG5170::Reading;
 using TMAG5170::Sensor;
 using TMAG5170::Status;
 using TMAG5170::TriggerMode;
-using Revision = BOARD::Sensor_Revision;
+using Revision = BOARD::SensorRevision;
 using Range    = Revision::Range;
 
 // Rate at which all sensors must be read
@@ -107,8 +107,8 @@ static Sensor<Revision> default_configuration(TriggerMode trigger_mode) {
 }
 
 // Initialise every sensor into `drivers` (indexed like BOARD::SENSORS)
-static void require_all_initialized(Sensor<Revision> drivers[BOARD::NUM_SENSORS], TriggerMode trigger_mode) {
-  for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+static void require_all_initialized(Sensor<Revision> drivers[BOARD::NUM_MAG_SENSORS], TriggerMode trigger_mode) {
+  for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
     drivers[i]          = default_configuration(trigger_mode);
     const Status status = TMAG5170::init_sensor(&drivers[i], BOARD::SENSORS[i].cs_pin);
 
@@ -121,13 +121,13 @@ static void require_all_initialized(Sensor<Revision> drivers[BOARD::NUM_SENSORS]
 // Read every sensor once, recording the cycle count at the end of each read.
 // Returns the number of failed reads. A failed read leaves its reading unchanged.
 static uint8_t read_all(
-  const Sensor<Revision> drivers[BOARD::NUM_SENSORS],
-  Reading                readings[BOARD::NUM_SENSORS],
-  uint32_t               end_cycles[BOARD::NUM_SENSORS]
+  const Sensor<Revision> drivers[BOARD::NUM_MAG_SENSORS],
+  Reading                readings[BOARD::NUM_MAG_SENSORS],
+  uint32_t               end_cycles[BOARD::NUM_MAG_SENSORS]
 ) {
   uint8_t failed = 0;
 
-  for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+  for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
     if (TMAG5170::get_magfield_mT(&drivers[i], &readings[i]) != Status::OK) {
       ++failed;
     }
@@ -150,10 +150,10 @@ struct Freshness {
 
 static void add_freshness(
   Freshness    *freshness,
-  const Reading previous[BOARD::NUM_SENSORS],
-  const Reading current[BOARD::NUM_SENSORS]
+  const Reading previous[BOARD::NUM_MAG_SENSORS],
+  const Reading current[BOARD::NUM_MAG_SENSORS]
 ) {
-  for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+  for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
     const uint8_t sets = sets_between(previous[i], current[i]);
     if (sets == 0) {
       ++freshness->stale;
@@ -172,36 +172,13 @@ static void print_freshness(const Freshness &freshness) {
 
 /* Tests ---------------------------------------------------------------*/
 
-// Time of one sensor read (3 SPI frames). Reads are one period apart, so each conversion has finished
-// before the next read. If these were run back to back, a conversion could finish mid-read (MIXED_CONVERSIONS).
-static void test_read_one_sensor(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
-  require_all_initialized(drivers, TriggerMode::SPI);
-
-  const Sensor<Revision> &driver = drivers[BOARD::Sensor_Position::CENTRE];
-  TimeStats               stats  = empty_time_stats();
-
-  for (uint16_t n = 0; n < NUM_READS; ++n) {
-    Reading reading;
-
-    delayMicroseconds(PERIOD_US);
-    const uint32_t start  = ARM_DWT_CYCCNT;
-    const Status   status = TMAG5170::get_magfield_mT(&driver, &reading);
-    add_time(&stats, ARM_DWT_CYCCNT - start);
-
-    TEST_ASSERT_EQUAL_MESSAGE(Status::OK, status, TMAG5170::status_name(status));
-  }
-
-  print_time_stats("one sensor", stats);
-}
-
 // Worst-case time to read all sensors must fit in one period
 static void test_read_all_sensors_within_period(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
+  Sensor<Revision> drivers[BOARD::NUM_MAG_SENSORS];
   require_all_initialized(drivers, TriggerMode::SPI);
 
-  Reading   readings[BOARD::NUM_SENSORS];
-  uint32_t  end_cycles[BOARD::NUM_SENSORS];
+  Reading   readings[BOARD::NUM_MAG_SENSORS];
+  uint32_t  end_cycles[BOARD::NUM_MAG_SENSORS];
   TimeStats stats  = empty_time_stats();
   uint32_t  failed = 0;
 
@@ -229,11 +206,11 @@ static void test_read_all_sensors_within_period(void) {
 // next conversion, so every read must be exactly one set newer than the last. The sensors are triggered one
 // after another, so they sample at different times: the skew from the first to the last is reported.
 static void test_fixed_rate_loop(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
+  Sensor<Revision> drivers[BOARD::NUM_MAG_SENSORS];
   require_all_initialized(drivers, TriggerMode::SPI);
 
-  Reading  previous[BOARD::NUM_SENSORS], current[BOARD::NUM_SENSORS];
-  uint32_t end_cycles[BOARD::NUM_SENSORS];
+  Reading  previous[BOARD::NUM_MAG_SENSORS], current[BOARD::NUM_MAG_SENSORS];
+  uint32_t end_cycles[BOARD::NUM_MAG_SENSORS];
   uint32_t failed = read_all(drivers, previous, end_cycles); // also triggers the first period's conversions
 
   const uint32_t period_cycles = F_CPU_ACTUAL / TARGET_RATE_HZ;
@@ -258,7 +235,7 @@ static void test_fixed_rate_loop(void) {
     add_time(&busy, ARM_DWT_CYCCNT - start);
 
     // The trigger is the end of each sensor's read (CS rising after the Z frame)
-    add_time(&skew, end_cycles[BOARD::NUM_SENSORS - 1] - end_cycles[0]);
+    add_time(&skew, end_cycles[BOARD::NUM_MAG_SENSORS - 1] - end_cycles[0]);
     add_freshness(&freshness, previous, current);
     memcpy(previous, current, sizeof(previous));
 
@@ -286,7 +263,7 @@ static void test_fixed_rate_loop(void) {
 // One ALERT pulse must start exactly one conversion on every sensor, so all sensors sample at the same edge.
 // Without a pulse no sensor may convert, which shows that the conversions come from the pulse.
 static void test_alert_trigger_converts_every_sensor_once(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
+  Sensor<Revision> drivers[BOARD::NUM_MAG_SENSORS];
   require_all_initialized(drivers, TriggerMode::ALERT);
 
   // Configuring the pin may glitch the line low, far shorter than tw_trigger but not guaranteed to be
@@ -295,14 +272,14 @@ static void test_alert_trigger_converts_every_sensor_once(void) {
   delayMicroseconds(SETTLE_US);
   TEST_ASSERT_EQUAL_MESSAGE(HIGH, digitalRead(BOARD::ALERT_PIN), "ALERT held low before any pulse");
 
-  Reading  previous[BOARD::NUM_SENSORS];
-  Reading  current[BOARD::NUM_SENSORS];
-  uint32_t end_cycles[BOARD::NUM_SENSORS];
+  Reading  previous[BOARD::NUM_MAG_SENSORS];
+  Reading  current[BOARD::NUM_MAG_SENSORS];
+  uint32_t end_cycles[BOARD::NUM_MAG_SENSORS];
   TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, read_all(drivers, previous, end_cycles), "failed reads");
 
   delayMicroseconds(SETTLE_US);
   TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, read_all(drivers, current, end_cycles), "failed reads");
-  for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+  for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
     char message[48];
     snprintf(message, sizeof(message), "%s converted without a trigger", BOARD::SENSORS[i].ref);
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, sets_between(previous[i], current[i]), message);
@@ -315,7 +292,7 @@ static void test_alert_trigger_converts_every_sensor_once(void) {
     delayMicroseconds(SETTLE_US);
     TEST_ASSERT_EQUAL_UINT8_MESSAGE(0, read_all(drivers, current, end_cycles), "failed reads");
 
-    for (uint8_t i = 0; i < BOARD::NUM_SENSORS; ++i) {
+    for (uint8_t i = 0; i < BOARD::NUM_MAG_SENSORS; ++i) {
       const uint8_t sets = sets_between(previous[i], current[i]);
       if (sets != 1) {
         char message[64];
@@ -329,13 +306,13 @@ static void test_alert_trigger_converts_every_sensor_once(void) {
 // Every period: one ALERT pulse starts all sensors' conversions at the same edge, then all are read once
 // the conversion has finished. Conversion and reads both have to fit in one period.
 static void test_alert_synchronised_loop(void) {
-  Sensor<Revision> drivers[BOARD::NUM_SENSORS];
+  Sensor<Revision> drivers[BOARD::NUM_MAG_SENSORS];
   require_all_initialized(drivers, TriggerMode::ALERT);
   TMAG5170::init_alert(BOARD::ALERT_PIN);
   delayMicroseconds(SETTLE_US); // see test_alert_trigger_converts_every_sensor_once
 
-  Reading  previous[BOARD::NUM_SENSORS], current[BOARD::NUM_SENSORS];
-  uint32_t end_cycles[BOARD::NUM_SENSORS];
+  Reading  previous[BOARD::NUM_MAG_SENSORS], current[BOARD::NUM_MAG_SENSORS];
+  uint32_t end_cycles[BOARD::NUM_MAG_SENSORS];
   uint32_t failed = read_all(drivers, previous, end_cycles);
 
   const uint32_t period_cycles     = F_CPU_ACTUAL / TARGET_RATE_HZ;
@@ -398,7 +375,6 @@ void setup() {
   snprintf(message, sizeof(message), "Target board: %s, target rate %lu Hz", BOARD::NAME, TARGET_RATE_HZ);
   TEST_MESSAGE(message);
 
-  RUN_TEST(test_read_one_sensor);
   RUN_TEST(test_read_all_sensors_within_period);
   RUN_TEST(test_fixed_rate_loop);
   RUN_TEST(test_alert_trigger_converts_every_sensor_once);
