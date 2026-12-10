@@ -30,6 +30,15 @@ FIGURES = REPO / "figures"
 # SET_COUNT of the TMAG5170 is a 3-bit counter, and FRM of the TLV493D a 2-bit one
 COUNTERS = {"set_count": 1 << 3, "frame_count": 1 << 2}
 
+# Field channels of the TLV493D, in the order a measurement converts them. The temperature follows them, if measured
+FIELD_CHANNELS = ("bx", "by", "bz")
+CHANNEL_LABELS = {"bx": "$B_x$", "by": "$B_y$", "bz": "$B_z$"}
+
+# Bytes from where a TLV493D read (registers 0H-6H) gets a register to the end of the read. The sensor puts each
+# register on the bus as its byte starts: 2H, the high bits of Bz, 5 bytes before the end, and 3H, FRM and CH, 4 before
+BYTES_AFTER_BZ = 5
+BYTES_AFTER_FRAME_COUNT = 4
+
 # Colours
 CONVERSION = "#2a78d6"
 SPI_READ = "#eb6834"
@@ -62,10 +71,8 @@ class Conversion:
 
     @property
     def duration(self) -> float:
-        return mean(
-            (running + finished) / 2
-            for running, finished in zip(self.running, self.finished, strict=True)
-        )
+        """Middle of the bounds. A conversion that no poll found running does not move it, as its 0 is never the latest"""
+        return sum(self.bounds) / 2
 
     @property
     def bounds(self) -> tuple[float, float]:
@@ -101,10 +108,43 @@ class Run:
     conversions: dict[str, Conversion]  # by sensor
     magnetic: dict[str, list[MagneticRead]]  # by sensor, one read per period
     currents: dict[str, list[CurrentRead]]
+    # By sensor, then channel in the order converted, if they were timed
+    channels: dict[str, dict[str, Conversion]]
+    # [us] of one byte on the bus at the clock of the run, if it was measured
+    byte_time: float | None
+    # [us] the polls were moved earlier by, to when the sensor sent FRM and CH
+    poll_correction: float
 
     @property
     def periods(self) -> int:
         return len(next(iter(self.magnetic.values())))
+
+    def field_end(self, sensor: str) -> float:
+        """End of the last field channel, from the trigger [us]. Without timed channels, the end of the conversion"""
+        channels = self.channels.get(sensor, {})
+        if FIELD_CHANNELS[-1] in channels:
+            return channels[FIELD_CHANNELS[-1]].duration
+        return self.conversions[sensor].duration
+
+    def field_channel_ends(self, sensor: str) -> list[float]:
+        """Ends of the field channels before the last, from the trigger [us], if they were timed"""
+        channels = self.channels.get(sensor, {})
+        return [
+            channels[name].duration for name in FIELD_CHANNELS[:-1] if name in channels
+        ]
+
+    def field_middle(self, sensor: str) -> float:
+        """When the field is taken as sampled, from the trigger [us]: the mean midpoint of the field channels, the first
+        taken to start at the trigger. Without timed channels, the midpoint of the conversion"""
+        channels = self.channels.get(sensor)
+        if not channels:
+            return self.conversions[sensor].duration / 2
+        starts = [0.0] + [channel.duration for channel in channels.values()]
+        return mean(
+            (start + channel.duration) / 2
+            for start, (name, channel) in zip(starts, channels.items())
+            if name in FIELD_CHANNELS
+        )
 
 
 @dataclass
@@ -131,14 +171,21 @@ class Samples:
     Recorded times are relative to the start of the period, so a conversion started in the previous period
     gets a negative time."""
 
-    conversions: dict[str, Bar]  # by magnetic sensor
+    # By magnetic sensor: the field, from the trigger to the end of its last channel
+    conversions: dict[str, Bar]
+    # By magnetic sensor: the rest of the measurement, the temperature if it was measured
+    temperatures: dict[str, Bar]
+    # By magnetic sensor: ends of the field channels before the last, if they were timed
+    channel_ends: dict[str, list[float]]
+    # By magnetic sensor: when the field is taken as sampled
+    field_middles: dict[str, float]
     magnetic_reads: dict[str, Bar]
     current_reads: dict[str, Bar]  # by current sensor
 
     @property
     def field_sampled(self) -> float:
-        """Mean midpoint of the conversions [us]"""
-        return mean(bar.middle for bar in self.conversions.values())
+        """Mean of when the field is taken as sampled, over the magnetic sensors [us]"""
+        return mean(self.field_middles.values())
 
     @property
     def currents_sampled(self) -> float:
@@ -159,17 +206,37 @@ def read_table(folder: Path, name: str) -> list[dict[str, str]]:
         return list(csv.DictReader(file))
 
 
+def poll_bounds(rows: list[dict[str, str]], correction: float) -> Conversion:
+    """Polls bounding one end in every timed conversion, moved `correction` [us] earlier.
+    A running poll of 0, which means that no poll found it running, stays 0."""
+    running = [float(row["t_running_us"]) for row in rows]
+    return Conversion(
+        [time - correction if time > 0 else 0.0 for time in running],
+        [float(row["t_finished_us"]) - correction for row in rows],
+    )
+
+
 def load_run(folder: Path) -> Run:
     manifest_path = folder / "manifest.json"
     if not manifest_path.is_file():
         sys.exit(f"{folder} has no manifest.json")
     manifest = json.loads(manifest_path.read_text())
+    params = manifest["params"]
 
-    running: dict[str, list[float]] = {}
-    finished: dict[str, list[float]] = {}
+    # A TLV493D poll is timed by when it ends, one byte after the sensor sent FRM and CH. Runs that measured that byte
+    # are corrected for it, and the end of a measurement becomes when the sensor finished it, to within about a bit.
+    correction = params.get("timing_i2c_byte_us", 0.0)
+
+    conversion_rows: dict[str, list[dict[str, str]]] = {}
     for row in read_table(folder, "conversions"):
-        running.setdefault(row["sensor"], []).append(float(row["t_running_us"]))
-        finished.setdefault(row["sensor"], []).append(float(row["t_finished_us"]))
+        conversion_rows.setdefault(row["sensor"], []).append(row)
+
+    channel_rows: dict[str, dict[str, list[dict[str, str]]]] = {}
+    if (folder / "channels.csv").is_file():
+        for row in read_table(folder, "channels"):
+            channel_rows.setdefault(row["sensor"], {}).setdefault(
+                row["channel"], []
+            ).append(row)
 
     rows = read_table(folder, "magnetic")
     counter = "frame_count" if "frame_count" in rows[0] else "set_count"
@@ -197,12 +264,24 @@ def load_run(folder: Path) -> Run:
         manifest["firmware"]["board"],
         manifest["firmware"]["commit"],
         manifest["firmware"]["dirty"],
-        "I2C" if "i2c_clock_hz" in manifest["params"] else "SPI",
+        "I2C" if "i2c_clock_hz" in params else "SPI",
         COUNTERS[counter],
-        1e6 / manifest["params"]["rate_hz"],
-        {sensor: Conversion(running[sensor], finished[sensor]) for sensor in running},
+        1e6 / params["rate_hz"],
+        {
+            sensor: poll_bounds(rows, correction)
+            for sensor, rows in conversion_rows.items()
+        },
         magnetic,
         currents,
+        {
+            sensor: {
+                channel: poll_bounds(rows, correction)
+                for channel, rows in channels.items()
+            }
+            for sensor, channels in channel_rows.items()
+        },
+        params.get("i2c_byte_us"),
+        correction,
     )
 
 
@@ -241,6 +320,9 @@ def period_samples(run: Run) -> Samples:
         return Bar(spread(starts), spread(ends))
 
     conversions = {}
+    temperatures = {}
+    channel_ends = {}
+    field_middles = {}
     magnetic_reads = {}
     for sensor, reads in run.magnetic.items():
         triggers = []
@@ -257,10 +339,16 @@ def period_samples(run: Run) -> Samples:
 
         # The conversion ends a fixed time after its trigger, timed before the loop
         trigger = spread(triggers)
-        conversion = run.conversions[sensor]
-        conversions[sensor] = Bar(
-            trigger, Spread(trigger.mean + conversion.duration, trigger.std)
+        field_end = Spread(trigger.mean + run.field_end(sensor), trigger.std)
+        conversions[sensor] = Bar(trigger, field_end)
+        temperatures[sensor] = Bar(
+            field_end,
+            Spread(trigger.mean + run.conversions[sensor].duration, trigger.std),
         )
+        channel_ends[sensor] = [
+            trigger.mean + end for end in run.field_channel_ends(sensor)
+        ]
+        field_middles[sensor] = trigger.mean + run.field_middle(sensor)
         magnetic_reads[sensor] = bar(starts, ends)
 
     current_reads = {
@@ -270,7 +358,42 @@ def period_samples(run: Run) -> Samples:
         )
         for sensor, reads in run.currents.items()
     }
-    return Samples(conversions, magnetic_reads, current_reads)
+    return Samples(
+        conversions,
+        temperatures,
+        channel_ends,
+        field_middles,
+        magnetic_reads,
+        current_reads,
+    )
+
+
+def read_margins(run: Run) -> tuple[list[float], list[float]] | None:
+    """How long before a TLV493D read got FRM, and the high bits of Bz, the sensor had finished them [us], for every
+    period whose read returned a measurement triggered in the run. A negative margin means the read got them before
+    then. None if the run did not measure the time of a byte, which only I2C runs do."""
+    if run.byte_time is None:
+        return None
+
+    frame_count = []
+    bz = []
+    for sensor, reads in run.magnetic.items():
+        for n, read in enumerate(reads):
+            m = source_period(reads, n)
+            if m is None:
+                continue
+            trigger = reads[m].trigger
+            frame_count.append(
+                read.end
+                - BYTES_AFTER_FRAME_COUNT * run.byte_time
+                - (trigger + run.conversions[sensor].duration)
+            )
+            bz.append(
+                read.end
+                - BYTES_AFTER_BZ * run.byte_time
+                - (trigger + run.field_end(sensor))
+            )
+    return (frame_count, bz) if frame_count else None
 
 
 def summary(run: Run, samples: Samples) -> str:
@@ -287,8 +410,7 @@ def summary(run: Run, samples: Samples) -> str:
 
             m = source_period(reads, n)
             if m is not None:
-                middle = reads[m].trigger + run.conversions[sensor].duration / 2
-                ages.append(read.end - middle)
+                ages.append(read.end - (reads[m].trigger + run.field_middle(sensor)))
 
             if n > 0 and reads[n - 1].ok:
                 steps = (read.count - reads[n - 1].count) % run.counts
@@ -306,12 +428,7 @@ def summary(run: Run, samples: Samples) -> str:
         read.end - read.start for reads in run.currents.values() for read in reads
     ]
     durations = [conversion.duration for conversion in run.conversions.values()]
-    bounds = [
-        finished - running
-        for running, finished in (
-            conversion.bounds for conversion in run.conversions.values()
-        )
-    ]
+    ends = [end for conversion in run.conversions.values() for end in conversion.bounds]
     jitter = [bar.start.std for bar in samples.conversions.values()] + [
         instant.std
         for bar in (*samples.magnetic_reads.values(), *samples.current_reads.values())
@@ -327,12 +444,27 @@ def summary(run: Run, samples: Samples) -> str:
     ]
     lines.append(
         f"  conversion          ends {mean(durations):.1f} us after its trigger "
-        f"({min(durations):.1f} to {max(durations):.1f} us)"
+        f"({min(ends):.1f} to {max(ends):.1f} us)"
     )
-    lines.append(
-        f"  conversion end      found to within {max(bounds):.1f} us, between the "
-        "polls that found it running and finished"
-    )
+    if run.poll_correction:
+        lines.append(
+            f"  polls               moved {run.poll_correction:.1f} us earlier, one byte, "
+            "to when the sensor sent FRM and CH"
+        )
+    for sensor, channels in run.channels.items():
+        sensor_name = f" of {sensor}" if len(run.channels) > 1 else ""
+        lines.append(
+            f"  channels{sensor_name:<12}{', '.join(channels)} end "
+            f"{', '.join(f'{channel.duration:.1f}' for channel in channels.values())} us "
+            "after the trigger"
+        )
+    margins = read_margins(run)
+    if margins:
+        frame_count, bz = margins
+        lines.append(
+            f"  read margin         FRM read {min(frame_count):.0f} us after the measurement "
+            f"ended, Bz {min(bz):.0f} us after Bz did (least of any period)"
+        )
     lines.append(f"  magnetic read       {mean(spi_reads):.1f} us per sensor")
     lines.append(f"  current read        {mean(adc_reads):.1f} us per sensor")
     lines.append(
@@ -363,17 +495,28 @@ def draw_bars(
     label: str,
     shifts: tuple[float, ...] = (0.0,),
     alpha: float = 1.0,
+    hatch: str | None = None,
 ) -> BarContainer:
     """Draw every bar from its mean start to its mean end, once for every shift [us]"""
+    fill: dict[str, Any] = (
+        {
+            "facecolor": "none",
+            "edgecolor": colour,
+            "hatch": hatch,
+            "linewidth": 0.8,
+            "zorder": 3,
+        }
+        if hatch
+        else {"color": colour, "zorder": 2}
+    )
     return axes.barh(
-        rows * len(shifts),
+        [row for _ in shifts for row in rows],
         [bar.end.mean - bar.start.mean for bar in bars] * len(shifts),
         left=[bar.start.mean + shift for shift in shifts for bar in bars],
         height=BAR_HEIGHT,
-        color=colour,
         alpha=alpha,
         label=label,
-        zorder=2,
+        **fill,
     )
 
 
@@ -388,6 +531,23 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
     conversions = list(samples.conversions.values())
     magnetic_reads = list(samples.magnetic_reads.values())
     current_reads = list(samples.current_reads.values())
+
+    # Temperature conversions
+    temperatures = [
+        (row, bar)
+        for row, bar in zip(magnetic_rows, samples.temperatures.values())
+        if bar.end.mean - bar.start.mean > 0.5
+    ]
+    temperature_rows = [row for row, _ in temperatures]
+    temperature_bars = [bar for _, bar in temperatures]
+
+    waits = [
+        (row, temperature.end.mean, read.start.mean)
+        for row, temperature, read in zip(
+            magnetic_rows, samples.temperatures.values(), magnetic_reads
+        )
+        if temperature.end.mean < read.start.mean
+    ]
 
     with rc_context(STYLE):
         rows = len(magnetic_rows) + 1 + len(current_rows)
@@ -432,15 +592,71 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
         conversion_bars = draw_bars(
             axes, magnetic_rows, conversions, CONVERSION, "Conversion: field sampled"
         )
+        handles = [conversion_bars, other_conversions]
+        if temperatures:
+            draw_bars(
+                axes,
+                temperature_rows,
+                temperature_bars,
+                CONVERSION,
+                "",
+                (-period, period),
+                FADED,
+                hatch="////",
+            )
+            handles.append(
+                draw_bars(
+                    axes,
+                    temperature_rows,
+                    temperature_bars,
+                    CONVERSION,
+                    "Conversion of the temperature",
+                    hatch="////",
+                )
+            )
+
+        # Gaps between the field channels, in every period drawn, and which channel each part is
+        for row, sensor in zip(magnetic_rows, samples.conversions):
+            channel_ends = samples.channel_ends[sensor]
+            if not channel_ends:
+                continue
+            axes.vlines(
+                [
+                    end + shift
+                    for shift in (-period, 0.0, period)
+                    for end in channel_ends
+                ],
+                row - BAR_HEIGHT / 2,
+                row + BAR_HEIGHT / 2,
+                color="white",
+                linewidth=1.5,
+                zorder=2.5,
+            )
+            # Labels start each part, clear of the midpoint marked in the middle of the field
+            starts = [samples.conversions[sensor].start.mean, *channel_ends]
+            for channel, start in zip(FIELD_CHANNELS, starts):
+                axes.text(
+                    start + 0.01 * period,
+                    row,
+                    CHANNEL_LABELS[channel],
+                    color="white",
+                    fontsize=7,
+                    ha="left",
+                    va="center",
+                    zorder=4,
+                )
+
         waiting = axes.hlines(
-            magnetic_rows,
-            [bar.end.mean for bar in conversions],
-            [bar.start.mean for bar in magnetic_reads],
+            [row for row, _, _ in waits],
+            [start for _, start, _ in waits],
+            [end for _, _, end in waits],
             color=CONVERSION,
             linewidth=1,
             label="Result waiting in the sensor",
             zorder=2,
         )
+        if waits:
+            handles.append(waiting)
         spi_bars = draw_bars(
             axes, magnetic_rows, magnetic_reads, SPI_READ, f"{run.bus} read"
         )
@@ -450,7 +666,7 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
 
         # The midpoints the lead is computed from, and their means
         (midpoints,) = axes.plot(
-            [bar.middle for bar in conversions + current_reads],
+            [*samples.field_middles.values(), *(bar.middle for bar in current_reads)],
             magnetic_rows + current_rows,
             linestyle="none",
             marker="o",
@@ -522,9 +738,7 @@ def draw(run: Run, samples: Samples, output: Path) -> None:
 
         figure.legend(
             handles=[
-                conversion_bars,
-                other_conversions,
-                waiting,
+                *handles,
                 spi_bars,
                 other_spi_reads,
                 midpoints,

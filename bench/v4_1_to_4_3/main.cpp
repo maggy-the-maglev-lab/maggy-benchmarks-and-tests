@@ -9,6 +9,7 @@
 #include "TLV493D.h"
 
 #include <Arduino.h>
+#include <Wire.h>
 #include <string.h>
 
 #if defined(BOARD_REVISION_4_1)
@@ -155,18 +156,39 @@ constexpr uint16_t CONVERSION_ITERATIONS = 100;
 // A ceiling on how long a measurement should take
 constexpr uint32_t CONVERSION_MAX_TIME = 1000; // us
 
-// Bytes read when polling FRM: registers 0H-3H, as FRM is in 3H.
+// Bytes read when polling FRM and CH: registers 0H-3H, as both are in 3H.
 // A measurement only starts once 6H has been read, polling should not start a new conversion
-constexpr uint8_t FRAME_COUNT_READ_LENGTH = Mag::TEMP::ADDRESS + 1;
+constexpr uint8_t POLL_LENGTH = Mag::TEMP::ADDRESS + 1;
+
+// Bus clock while timing measurements. A read always starts at 0H, so the first poll after a trigger gets to 3H about
+// 4 bytes later: about 90 us at 400 kHz, after Bx has finished, but about 40 us at 1 MHz.
+// The measurement runs inside the sensor, so its timing does not depend on the clock.
+constexpr uint32_t TIMING_I2C_CLOCK_HZ = 1'000'000;
+
+// Pairs of reads timed to find the time of one byte on the bus
+constexpr uint16_t BYTE_TIME_ITERATIONS = 20;
+
+// Channels a measurement converts, in order: Bx, By, Bz and, when it is measured, the temperature
+constexpr uint8_t     MAX_CHANNELS                = 4;
+constexpr const char *CHANNEL_NAMES[MAX_CHANNELS] = {"bx", "by", "bz", "temperature"};
 
 // Note that cycle counts may wrap!
 // The Teensy cycle counter is 32 bit, and at 600 MHz it will overflow after 7.15s
 
+// Polls bounding the end of a channel, in cycles from when the measurement was triggered
+struct ChannelEnd {
+  uint32_t running_cycles;  // Last poll that found the channel converting, 0 if none did
+  uint32_t finished_cycles; // First poll that found it finished
+};
+
 struct ConversionTime {
-  uint32_t running_cycles;  // Cycle count for the last poll that found the measurement running
-                            // relative to the cycle count when the measurement was triggered
-  uint32_t finished_cycles; // Cycle count for the first poll that found the measurement finished
-                            // relative to the cycle count when the measurement was triggered
+  ChannelEnd channels[MAX_CHANNELS]; // The last channel converted ends with the measurement
+};
+
+// FRM and CH, as a poll found them
+struct Poll {
+  uint8_t frame_count; // FRM of the last measurement the sensor finished
+  uint8_t channel;     // CH, the channel converting. It reads 0 both while Bx converts and once the measurement finished
 };
 
 struct MagneticRead {
@@ -198,37 +220,75 @@ static MagStatus read_magnetic(MagneticRead *read) {
   return Mag::rx_measurement_finished(rx) ? MagStatus::OK : MagStatus::CONVERSION_RUNNING;
 }
 
-// Read FRM, the frame counter of the last measurement the sensor has finished
-static MagStatus read_frame_count(uint8_t *frame_count) {
-  uint8_t         rx[FRAME_COUNT_READ_LENGTH];
-  const MagStatus status = Mag::read_registers(rx, FRAME_COUNT_READ_LENGTH);
+// Read FRM and CH (registers 0H-3H), without starting a measurement
+static MagStatus poll_measurement(Poll *poll) {
+  uint8_t         rx[POLL_LENGTH];
+  const MagStatus status = Mag::read_registers(rx, POLL_LENGTH);
 
   if (status == MagStatus::OK) {
-    *frame_count = Mag::get_field(Mag::TEMP::FRM, rx[Mag::TEMP::ADDRESS]);
+    poll->frame_count = Mag::get_field(Mag::TEMP::FRM, rx[Mag::TEMP::ADDRESS]);
+    poll->channel     = Mag::get_field(Mag::TEMP::CH, rx[Mag::TEMP::ADDRESS]);
   }
   return status;
 }
 
-// Estimate the time for one measurement by polling until FRM has changed.
-// FRM is the last byte of a poll, so each poll is timed by when it ends. The measurement finishes somewhere between
-// the last two polls, which are one read of 4 bytes (about 50 us with a 1 MHz clock, or 117 us with a 400 kHz clock)
-// apart. Returns false if a read fails, or no measurement finishes within a reasonable amount of time.
-static bool time_conversion(uint16_t iteration, ConversionTime *time) {
-  uint8_t before;
+// Channels of the measurement that a poll found finished. Once FRM has changed, they all have. Until then, CH is the
+// channel converting and the ones before it have finished, as CH reads 0 while Bx converts.
+static uint8_t channels_finished(const Poll *poll, uint8_t frame_count_before, uint8_t num_channels) {
+  if (poll->frame_count != frame_count_before) {
+    return num_channels;
+  }
+  // The channel converting has not finished, even if CH were to name one past those measured
+  return poll->channel < num_channels ? poll->channel : num_channels - 1;
+}
+
+// Time of one byte on the bus at the current clock [cycles]: the difference between a read (0H-6H) and a poll (0H-3H),
+// divided by the 3 bytes the read is longer. Both have the same START, address byte and STOP.
+// Returns false if a read fails.
+static bool time_byte(uint32_t *byte_cycles) {
+  uint8_t  rx[Mag::MAGFIELD_READ_LENGTH];
+  uint32_t difference = 0;
+
+  for (uint16_t n = 0; n < BYTE_TIME_ITERATIONS; ++n) {
+    // Let the measurement started by the previous read finish
+    delayMicroseconds(CONVERSION_MAX_TIME);
+
+    const uint32_t poll_start = ARM_DWT_CYCCNT;
+    if (Mag::read_registers(rx, POLL_LENGTH) != MagStatus::OK) {
+      return false;
+    }
+    const uint32_t read_start = ARM_DWT_CYCCNT;
+    if (Mag::read_registers(rx, Mag::MAGFIELD_READ_LENGTH) != MagStatus::OK) {
+      return false;
+    }
+    const uint32_t read_end = ARM_DWT_CYCCNT;
+    difference += (read_end - read_start) - (read_start - poll_start);
+  }
+  *byte_cycles = difference / BYTE_TIME_ITERATIONS / (Mag::MAGFIELD_READ_LENGTH - POLL_LENGTH);
+  return true;
+}
+
+// Time when each channel of one measurement finishes, by polling FRM and CH until FRM has changed.
+// FRM and CH are the last byte of a poll, so each poll is timed by when it ends. A channel finishes somewhere between
+// the last poll that found it converting and the first that found it finished, one poll (5 bytes) apart. Starting to
+// poll a little later every iteration steps the polls of all the iterations through that gap.
+// Returns false if a read fails, or the measurement does not finish within CONVERSION_MAX_TIME.
+static bool time_conversion(uint16_t iteration, uint8_t num_channels, ConversionTime *time) {
+  Poll before;
 
   // Ensure that any previous measurement has completed
   delayMicroseconds(CONVERSION_MAX_TIME);
 
   // Read FRM, and calculate time required for a single poll
   const uint32_t poll_start = ARM_DWT_CYCCNT;
-  if (read_frame_count(&before) != MagStatus::OK) {
+  if (poll_measurement(&before) != MagStatus::OK) {
     return false;
   }
   const uint32_t poll_cycles = ARM_DWT_CYCCNT - poll_start;
 
-  // Start a new measurement
-  MagReading reading;
-  if (Mag::get_magfield_mT(&reading) != MagStatus::OK) {
+  // Start a new measurement with a read like those of the sample loop
+  uint8_t rx[Mag::MAGFIELD_READ_LENGTH];
+  if (Mag::read_registers(rx, Mag::MAGFIELD_READ_LENGTH) != MagStatus::OK) {
     return false;
   }
   const uint32_t trigger    = ARM_DWT_CYCCNT;
@@ -240,23 +300,61 @@ static bool time_conversion(uint16_t iteration, ConversionTime *time) {
   }
 
   // Timing sequence
-  uint32_t running = 0;
+  uint8_t  reached  = 0; // channels found finished so far
+  uint32_t previous = 0; // previous poll, 0 before the first
   uint32_t poll;
   do {
-    uint8_t frame_count;
+    Poll current;
 
-    if (read_frame_count(&frame_count) != MagStatus::OK) {
+    if (poll_measurement(&current) != MagStatus::OK) {
       return false;
     }
     poll = ARM_DWT_CYCCNT - trigger;
-    if (frame_count != before) {
-      *time = {running, poll};
+
+    // A poll may find several channels finished, if they were shorter than a poll
+    const uint8_t finished = channels_finished(&current, before.frame_count, num_channels);
+    for (; reached < finished; ++reached) {
+      time->channels[reached] = {previous, poll};
+    }
+    if (reached == num_channels) {
       return true;
     }
-    running = poll;
+    previous = poll;
   } while (poll < timeout);
 
   return false;
+}
+
+// Time the bus, then CONVERSION_ITERATIONS measurements with the bus at TIMING_I2C_CLOCK_HZ, and restore its clock.
+// `byte_cycles` is the time of one byte at the clock of the run, `timing_byte_cycles` at TIMING_I2C_CLOCK_HZ.
+// Returns false, after printing an error, if a read fails or a measurement does not finish.
+static bool time_conversions(
+  uint8_t        num_channels,
+  ConversionTime conversions[CONVERSION_ITERATIONS],
+  uint32_t      *byte_cycles,
+  uint32_t      *timing_byte_cycles
+) {
+  if (!time_byte(byte_cycles)) {
+    Serial.printf("# error %s: a read failed while timing the bus\n", SENSOR);
+    return false;
+  }
+
+  TLV493D_I2C_PORT.setClock(TIMING_I2C_CLOCK_HZ);
+  bool ok = time_byte(timing_byte_cycles);
+  for (uint16_t n = 0; ok && n < CONVERSION_ITERATIONS; ++n) {
+    ok = time_conversion(n, num_channels, &conversions[n]);
+  }
+  TLV493D_I2C_PORT.setClock(Mag::I2C_CLOCK_HZ);
+
+  if (!ok) {
+    Serial.printf(
+      "# error %s: a read failed, or no measurement finished within %lu us, while timing measurements at %lu Hz\n",
+      SENSOR,
+      CONVERSION_MAX_TIME,
+      TIMING_I2C_CLOCK_HZ
+    );
+  }
+  return ok;
 }
 
 // Read every current sensor, and record when each read started and ended
@@ -273,12 +371,12 @@ static void read_currents(
 }
 
 // Relative timing of magnetic fields and currents, each period in a loop.
-// The magnetic sensor is read first, and each read starts the next measurement.
+// Each read of the magnetic sensor starts its next measurement. The currents are read after it, or with
+// `currents_first` before it, as the controller of the toolbox does.
 // Note that the measurement time is estimated before the run rather than timed every period, as polling for its
 // end would keep the bus busy. Times are 32-bit cycle counts from the start of the first period.
 // Period n starts n / LOOP_RATE_HZ later.
-static void
-bench_sample_timing_i2c(const Mag::TemperatureMeasurement enable_temperature = Mag::TemperatureMeasurement::DISABLED) {
+static void bench_sample_timing_i2c(const Mag::TemperatureMeasurement enable_temperature, const bool currents_first) {
   if (!init_magsensor(enable_temperature)) {
     return;
   }
@@ -286,13 +384,13 @@ bench_sample_timing_i2c(const Mag::TemperatureMeasurement enable_temperature = M
   INA214::Sensor current_drivers[BOARD::NUM_SOLENOIDS];
   init_currents(current_drivers);
 
-  // Estimate the measurement time
+  // Estimate when each channel of a measurement ends
+  const uint8_t num_channels = enable_temperature == Mag::TemperatureMeasurement::ENABLED ? 4 : 3;
   ConversionTime conversions[CONVERSION_ITERATIONS];
-  for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
-    if (!time_conversion(n, &conversions[n])) {
-      Serial.printf("# error %s: no measurement timed within %lu us\n", SENSOR, CONVERSION_MAX_TIME);
-      return;
-    }
+  uint32_t       byte_cycles;
+  uint32_t       timing_byte_cycles;
+  if (!time_conversions(num_channels, conversions, &byte_cycles, &timing_byte_cycles)) {
+    return;
   }
 
   MagneticRead   magnetic[SAMPLE_TIMING_ITERATIONS] = {};
@@ -307,12 +405,18 @@ bench_sample_timing_i2c(const Mag::TemperatureMeasurement enable_temperature = M
     while ((int32_t)(ARM_DWT_CYCCNT - period_start) < 0) {
     }
 
+    if (currents_first) {
+      read_currents(current_drivers, currents[n], run_start);
+    }
+
     // Read the magnetic sensor, which starts its next measurement
     magnetic[n].start_cycles = ARM_DWT_CYCCNT - run_start;
     magnetic[n].status       = read_magnetic(&magnetic[n]);
     magnetic[n].end_cycles   = ARM_DWT_CYCCNT - run_start;
 
-    read_currents(current_drivers, currents[n], run_start);
+    if (!currents_first) {
+      read_currents(current_drivers, currents[n], run_start);
+    }
   }
 
   // Output results over serial
@@ -320,19 +424,40 @@ bench_sample_timing_i2c(const Mag::TemperatureMeasurement enable_temperature = M
   Serial.printf("# param rate_hz=%lu\n", LOOP_RATE_HZ);
   Serial.println("# param trigger=i2c");
   print_sensor_params(enable_temperature);
+  Serial.printf("# param i2c_byte_us=%.3f\n", cycles_to_us(byte_cycles));
+  Serial.printf("# param timing_i2c_clock_hz=%lu\n", TIMING_I2C_CLOCK_HZ);
+  Serial.printf("# param timing_i2c_byte_us=%.3f\n", cycles_to_us(timing_byte_cycles));
   Serial.printf("# param adc_resolution_bits=%u\n", INA214::ADC_RESOLUTION_BITS);
   Serial.printf("# param adc_averaging=%u\n", INA214::ADC_AVERAGING);
 
+  // The end of the whole measurement, which is the end of its last channel
   Serial.println("# table conversions");
   Serial.println("iteration,sensor,t_running_us,t_finished_us");
   for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
+    const ChannelEnd &end = conversions[n].channels[num_channels - 1];
     Serial.printf(
       "%u,%s,%.3f,%.3f\n",
       n,
       SENSOR,
-      cycles_to_us(conversions[n].running_cycles),
-      cycles_to_us(conversions[n].finished_cycles)
+      cycles_to_us(end.running_cycles),
+      cycles_to_us(end.finished_cycles)
     );
+  }
+  Serial.println("# end");
+
+  Serial.println("# table channels");
+  Serial.println("iteration,sensor,channel,t_running_us,t_finished_us");
+  for (uint16_t n = 0; n < CONVERSION_ITERATIONS; ++n) {
+    for (uint8_t c = 0; c < num_channels; ++c) {
+      Serial.printf(
+        "%u,%s,%s,%.3f,%.3f\n",
+        n,
+        SENSOR,
+        CHANNEL_NAMES[c],
+        cycles_to_us(conversions[n].channels[c].running_cycles),
+        cycles_to_us(conversions[n].channels[c].finished_cycles)
+      );
+    }
   }
   Serial.println("# end");
 
@@ -373,11 +498,16 @@ bench_sample_timing_i2c(const Mag::TemperatureMeasurement enable_temperature = M
 }
 
 static void bench_sample_timing_i2c_no_temperature(void) {
-  bench_sample_timing_i2c(Mag::TemperatureMeasurement::DISABLED);
+  bench_sample_timing_i2c(Mag::TemperatureMeasurement::DISABLED, false);
 }
 
 static void bench_sample_timing_i2c_with_temperature(void) {
-  bench_sample_timing_i2c(Mag::TemperatureMeasurement::ENABLED);
+  bench_sample_timing_i2c(Mag::TemperatureMeasurement::ENABLED, false);
+}
+
+// As the controller of the toolbox samples on boards 4.0-4.3: the currents, then the field, with the temperature
+static void bench_sample_timing_i2c_currents_first(void) {
+  bench_sample_timing_i2c(Mag::TemperatureMeasurement::ENABLED, true);
 }
 
 struct Benchmark {
@@ -389,6 +519,7 @@ constexpr Benchmark BENCHMARKS[] = {
   {"read_time",                          bench_read_time                         },
   {"sample_timing_i2c_no_temperature",   bench_sample_timing_i2c_no_temperature  },
   {"sample_timing_i2c_with_temperature", bench_sample_timing_i2c_with_temperature},
+  {"sample_timing_i2c_currents_first",   bench_sample_timing_i2c_currents_first  },
 };
 
 
