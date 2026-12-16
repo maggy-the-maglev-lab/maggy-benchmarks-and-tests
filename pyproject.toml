@@ -1,7 +1,7 @@
 [project]
 name = "maglev-testing-and-benchmarks"
 version = "0.1.0"
-description = "Add your description here"
+description = "Scripts for capturing and plotting benchmark runs of the Maggy maglev boards"
 readme = "README.md"
 authors = [{ name = "Theodor Lund Johansson", email = "tajohans@ntnu.no" }]
 requires-python = ">=3.14"
